@@ -2,6 +2,7 @@
 #define __WTR_ARENA_H__
 
 #include <cstddef>
+#include <cstdint>
 #include <new>
 
 namespace wtr

@@ -2,6 +2,7 @@
 #define __WTR_LINEARARENA_H__
 
 #include <cstddef>
+#include <cstdint>
 #include <new>
 
 #define MAX(x, y) (x >= y) ? x : y;

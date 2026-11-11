@@ -12,9 +12,11 @@ project(${PROJECT_NAME} LANGUAGES CXX)
 # ------ Create the library ------- #
 include(${CMAKE_SOURCE_DIR}/external/CMake/Library.cmake)
 
-set(LIBRARY_TYPE "INTERFACE" STRING "Build a header only library instead of a static one")
-set(INCLUDE_TYPE "INTERFACE" STRING)
-set(TARGET_TYPE "INTERFACE" STRING)
+# Keep these names unique: a plain LIBRARY_TYPE here leaks into add_subdirectory() scopes and
+# overrides the Log project's own LIBRARY_TYPE (SHARED), turning it into an INTERFACE target.
+set(CONTAINER_LIBRARY_TYPE "INTERFACE")
+set(CONTAINER_INCLUDE_TYPE "INTERFACE")
+set(CONTAINER_TARGET_TYPE "INTERFACE")
 
 set(MAIN_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(HEADER_DIR ${MAIN_DIR}/include)
@@ -27,6 +29,7 @@ set(HEADER_LIST
 	${HEADER_DIR}/Arena.h
 	${HEADER_DIR}/LinearArena.h
 	${HEADER_DIR}/TLSFArena.h
+	${HEADER_DIR}/BitRange.h
 	${HEADER_DIR}/DynamicArray.h
 	${HEADER_DIR}/StaticArray.h
 	${HEADER_DIR}/List.h
@@ -40,14 +43,14 @@ set(HEADER_LIST
 source_group(TREE "${HEADER_DIR}" PREFIX "include" FILES ${HEADER_LIST})
 
 create_library(
-	LIBRARY_TYPE ${LIBRARY_TYPE}
+	LIBRARY_TYPE ${CONTAINER_LIBRARY_TYPE}
 	TARGET_NAME ${PROJECT_NAME}
 	PUBLIC_HEADERS ${HEADER_LIST}
 )
 
 install_library(
 	TARGET_NAME ${PROJECT_NAME}
-	INCLUDE_PROPERTY ${INCLUDE_TYPE}
+	INCLUDE_PROPERTY ${CONTAINER_INCLUDE_TYPE}
 	INCLUDE_DIRS ${INCLUDE_DIR_LIST}
 )
 
@@ -56,7 +59,7 @@ include(${CMAKE_SOURCE_DIR}/external/CMake/Project.cmake)
 
 project_options(
 	TARGET_NAME ${PROJECT_NAME}
-	TARGET_TYPE ${TARGET_TYPE}
+	TARGET_TYPE ${CONTAINER_TARGET_TYPE}
 )
 
 # ------ Create Demofile ------ #

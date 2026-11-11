@@ -80,7 +80,7 @@ namespace wtr
 
 	public :
 		TLSFArena()
-			: m_bitMap()
+			: m_freeBits()
 			, m_freeIndices{NULL_INDEX}
 			, m_blocks()
 			, m_unusedIndices()
@@ -105,16 +105,16 @@ namespace wtr
 			const size_t sli = GetSLI(m_totalSize, fli);
 			const size_t bucketIndex = (fli * GetNumSli()) + sli;
 
-			m_bitMap[fli] |= (1ull << sli);
+			m_freeBits[fli] |= (1ull << sli);
 			m_freeIndices[bucketIndex] = 0;
 			m_blocks.PushBack(block);
 		}
 
-		Allocation Allocate(const size_t size, const size_t alignSize = ALIGN_SIZE)
+		Allocation Allocate(const size_t size, const size_t alignSize = 0)
 		{
 			Allocation allocation;
 
-			const size_t neededSize = GetNeededSize(size);
+			const size_t neededSize = GetNeededSize(size, alignSize);
 
 			const size_t beginFLI = GetFLI(neededSize);
 			const size_t endFLI = GetFLI(m_totalSize);
@@ -123,7 +123,7 @@ namespace wtr
 				const size_t requiredSize = (1ull << fli) > neededSize ? (1ull << fli) : neededSize;
 				const size_t sli = GetSLI(requiredSize, fli);
 
-				const size_t upperSLIBit = m_bitMap[fli] & (~0ull << sli);
+				const size_t upperSLIBit = m_freeBits[fli] & (~0ull << sli);
 				if (upperSLIBit == 0ull)
 				{
 					continue;
@@ -339,7 +339,7 @@ namespace wtr
 			}
 
 			block.free = true;
-			m_bitMap[fli] |= (1ull << sli);
+			m_freeBits[fli] |= (1ull << sli);
 		}
 
 		// Remove(blockIndex) - splice out of the bucket's chain:
@@ -372,8 +372,7 @@ namespace wtr
 				else
 				{
 					m_freeIndices[bucketIndex] = NULL_INDEX;
-
-					m_bitMap[fli] &= ~(1ull << sli);
+					m_freeBits[fli] &= ~(1ull << sli);
 				}
 			}
 
@@ -410,9 +409,9 @@ namespace wtr
 			}
 		}
 
-		size_t GetNeededSize(const size_t size) const
+		size_t GetNeededSize(const size_t size, const size_t alignSize = 0) const
 		{
-			return (size + (ALIGN_SIZE - 1)) & ~(ALIGN_SIZE - 1);
+			return alignSize == 0 ? size : ((size + alignSize - 1) / alignSize) * alignSize;
 		}
 
 		size_t GetFLI(const size_t size) const
@@ -422,7 +421,7 @@ namespace wtr
 
 		size_t GetSLI(const size_t size, const size_t firstLevel) const
 		{
-			return (size >> (firstLevel - SL_COUNT)) & ((1 << SL_COUNT) - 1);
+			return (size >> (firstLevel - SL_COUNT)) & (GetNumSli() - ONE_BIT);
 		}
 
 		size_t GetMSB(const size_t value) const
@@ -430,16 +429,16 @@ namespace wtr
 			size_t copyValue = value;
 			if (copyValue == 0)
 			{
-				return 0;
+				return 64;
 			}
 
 			size_t bit = 0;
-			if (copyValue >= 0x100000000ull)	{ copyValue >>= 32; bit += 32; }
-			if (copyValue >= 0x10000)			{ copyValue >>= 16; bit += 16; }
-			if (copyValue >= 0x100)				{ copyValue >>= 8;  bit += 8; }
-			if (copyValue >= 0x10)				{ copyValue >>= 4;  bit += 4; }
-			if (copyValue >= 0x4)				{ copyValue >>= 2;  bit += 2; }
-			if (copyValue >= 0x2)				{ copyValue >>= 1;  bit += 1; }
+			if (copyValue >= (ONE_BIT << 32))	{ copyValue >>= 32; bit += 32; }
+			if (copyValue >= (ONE_BIT << 16))	{ copyValue >>= 16; bit += 16; }
+			if (copyValue >= (ONE_BIT << 8))	{ copyValue >>= 8;  bit += 8; }
+			if (copyValue >= (ONE_BIT << 4))	{ copyValue >>= 4;  bit += 4; }
+			if (copyValue >= (ONE_BIT << 2))	{ copyValue >>= 2;  bit += 2; }
+			if (copyValue >= (ONE_BIT << 1))	{ copyValue >>= 1;  bit += 1; }
 
 			return bit;
 		}
@@ -449,34 +448,39 @@ namespace wtr
 			size_t copyValue = value;
 			if (copyValue == 0)
 			{
-				return 64;
+				return 0;
 			}
 
 			size_t bit = 0;
-			if ((copyValue & 0xFFFFFFFFull) == 0) { bit += 32; copyValue >>= 32; }
-			if ((copyValue & 0xFFFFull) == 0) { bit += 16; copyValue >>= 16; }
-			if ((copyValue & 0xFFull) == 0) { bit += 8;  copyValue >>= 8; }
-			if ((copyValue & 0xFull) == 0) { bit += 4;  copyValue >>= 4; }
-			if ((copyValue & 0x3ull) == 0) { bit += 2;  copyValue >>= 2; }
-			if ((copyValue & 0x1ull) == 0) { bit += 1; }
+			size_t allBit = ~ZERO_BIT;
+
+			allBit >>= 32; if ((copyValue & allBit) == 0) { copyValue >>= 32;  bit += 32; }
+			allBit >>= 16; if ((copyValue & allBit) == 0) { copyValue >>= 16;  bit += 16; }
+			allBit >>= 8; if ((copyValue & allBit) == 0) { copyValue >>= 8;  bit += 8; }
+			allBit >>= 4; if ((copyValue & allBit) == 0) { copyValue >>= 4;  bit += 4; }
+			allBit >>= 2; if ((copyValue & allBit) == 0) { copyValue >>= 2;  bit += 2; }
+			allBit >>= 1; if ((copyValue & allBit) == 0) { bit += 1; }
 
 			return bit;
 		}
 
 		size_t GetNumSli() const
 		{
-			return (1ull << SL_COUNT);
+			return (ONE_BIT << SL_COUNT);
 		}
 
 	public :
-		static constexpr uint64_t NULL_INDEX = ~0ull;
+		static constexpr uint64_t ZERO_BIT = 0ull;
+		static constexpr uint64_t ONE_BIT = 1ull;
+
+		static constexpr uint64_t NULL_INDEX = ~ZERO_BIT;
 		static constexpr size_t FL_COUNT = 64;
 		static constexpr size_t SL_COUNT = 4;
-		static constexpr size_t	ALIGN_SIZE = 256;
+		static constexpr size_t TOTAL_COUNT = FL_COUNT * (ONE_BIT << SL_COUNT);
 
 	private :
-		StaticArray<uint64_t, FL_COUNT> m_bitMap;
-		StaticArray<uint64_t, FL_COUNT* (1ull << SL_COUNT)> m_freeIndices;
+		StaticArray<uint64_t, FL_COUNT>		m_freeBits;
+		StaticArray<uint64_t, TOTAL_COUNT>	m_freeIndices;
 
 		DynamicArray<Block>		m_blocks;
 		DynamicArray<size_t>	m_unusedIndices;

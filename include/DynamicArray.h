@@ -761,6 +761,25 @@ namespace wtr
 			}
 		}
 
+		ConstIterator FindIf(const std::function<bool(const ValueType&)>& func) const
+		{
+			auto itr = Begin();
+			while (itr != End())
+			{
+				const auto& value = *itr;
+				if (func(value))
+				{
+					return itr;
+				}
+				else
+				{
+					itr++;
+				}
+			}
+
+			return End();
+		}
+
 		ConstIterator Find(const ValueType& other) const
 		{
 			auto itr = Begin();
