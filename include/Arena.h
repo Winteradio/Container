@@ -74,7 +74,13 @@ namespace wtr
 			}
 
 		public :
-			void* Allocate(const size_t memorySize, const size_t alignSize = alignof(Page))
+			template<typename T>
+			void* Allocate()
+			{
+				return Allocate(sizeof(T), alignof(T));
+			}
+
+			void* Allocate(const size_t memorySize, const size_t alignSize = alignof(std::max_align_t))
 			{
 				const size_t paddingSize = (alignSize - (memorySize % alignSize)) % alignSize;
 				const size_t offsetSize = memorySize + paddingSize;

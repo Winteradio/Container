@@ -105,7 +105,7 @@ namespace wtr
 			return Allocate(objectSize, alignSize);
 		}
 
-		void* Allocate(const size_t objectSize, const size_t alignSize)
+		void* Allocate(const size_t objectSize, const size_t alignSize = alignof(std::max_align_t))
 		{
 			Page* fitPage = GetPage(objectSize, alignSize);
 			if (fitPage == &m_end)
@@ -145,6 +145,12 @@ namespace wtr
 			fitPage->offset += totalSize;
 
 			return memoryStart;
+		}
+
+		// The memory is released all at once by Reset(), so nothing to do for one pointer
+		void Deallocate(void* pointer)
+		{
+			(void)pointer;
 		}
 
 		void Reset()

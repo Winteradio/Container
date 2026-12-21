@@ -954,7 +954,7 @@ void TLSFArenaTest()
 		arena.Init(1024 * 1024);
 
 		auto a = arena.Allocate(1024);
-		arena.Free(a);
+		arena.Deallocate(a);
 
 		auto b = arena.Allocate(1024);
 
@@ -974,13 +974,13 @@ void TLSFArenaTest()
 		auto c = arena.Allocate(1024);
 
 		TEST_STEP() << "Free B first : both neighbors still allocated -> no merge";
-		arena.Free(b);
+		arena.Deallocate(b);
 
 		TEST_STEP() << "Free A : right neighbor(B) is free -> merges into A";
-		arena.Free(a);
+		arena.Deallocate(a);
 
 		TEST_STEP() << "Free C : left neighbor(A+B merged) is free -> merges into one block";
-		arena.Free(c);
+		arena.Deallocate(c);
 
 		const size_t mergedTarget = a.size + b.size + c.size;
 		auto merged = arena.Allocate(mergedTarget);
@@ -1003,9 +1003,9 @@ void TLSFArenaTest()
 		auto z = arena.Allocate(5000);
 
 		TEST_STEP() << "Free in a mixed order (not purely sequential) to exercise all merge directions";
-		arena.Free(y);
-		arena.Free(x);
-		arena.Free(z);
+		arena.Deallocate(y);
+		arena.Deallocate(x);
+		arena.Deallocate(z);
 
 		auto full = arena.Allocate(totalSize);
 
@@ -1027,7 +1027,7 @@ void TLSFArenaTest()
 
 		// B is sandwiched between two still-allocated blocks, so freeing it
 		// cannot merge with either neighbor - it stays an isolated, exact-size free block.
-		arena.Free(b);
+		arena.Deallocate(b);
 
 		auto d = arena.Allocate(2048);
 
@@ -1059,9 +1059,9 @@ void TLSFArenaTest()
 		auto c = arena.Allocate(1024);      // offset 4096
 		auto wall3 = arena.Allocate(1024);  // offset 5120, stays allocated
 
-		arena.Free(a);
-		arena.Free(b);
-		arena.Free(c);
+		arena.Deallocate(a);
+		arena.Deallocate(b);
+		arena.Deallocate(c);
 
 		TEST_INFO() << "Freed A : offset=" << a.offset << ", B : offset=" << b.offset << ", C : offset=" << c.offset;
 
@@ -1079,6 +1079,129 @@ void TLSFArenaTest()
 		std::sort(actual.begin(), actual.end());
 
 		TEST_EXPECT(expected == actual); // all three reused, no loss, no duplication
+	}
+
+	// The block of the size class can be smaller than the request, it is never returned.
+	{
+		TEST_CASE("8", "Never Smaller Than The Request");
+
+		wtr::TLSFArena arena;
+		arena.Init(4 * 1024 * 1024);
+
+		auto a = arena.Allocate(4096);
+		auto wall = arena.Allocate(100);
+
+		arena.Deallocate(a);
+
+		auto b = arena.Allocate(4097);
+
+		TEST_INFO() << "A : size=" << a.size << ", B (request 4097) : offset=" << b.offset << " size=" << b.size;
+		TEST_EXPECT(b.index != wtr::TLSFArena::NULL_INDEX);
+		TEST_EXPECT(b.size >= 4097);
+		TEST_EXPECT(b.offset != a.offset);
+
+		arena.Deallocate(wall);
+		arena.Deallocate(b);
+		TEST_EXPECT(arena.IsEmpty());
+	}
+
+	{
+		TEST_CASE("9", "Aligned Offset (Gap Returned To The Free List)");
+
+		wtr::TLSFArena arena;
+		arena.Init(1024 * 1024);
+
+		const size_t aligns[] = { 4, 16, 256, 4096, 65536 };
+
+		std::vector<wtr::TLSFArena::Allocation> allocations;
+		bool aligned = true;
+		bool enough = true;
+		for (const size_t align : aligns)
+		{
+			// An odd sized block in front shifts the offset, so each alignment needs a gap
+			allocations.push_back(arena.Allocate(1));
+			auto a = arena.Allocate(100, align);
+
+			TEST_INFO() << "Align : " << align << ", offset=" << a.offset << " size=" << a.size;
+			aligned = aligned && (a.index != wtr::TLSFArena::NULL_INDEX) && (a.offset % align == 0);
+			enough = enough && (a.size >= 100);
+
+			allocations.push_back(a);
+		}
+
+		TEST_EXPECT(aligned);
+		TEST_EXPECT(enough);
+
+		for (const auto& allocation : allocations)
+		{
+			arena.Deallocate(allocation);
+		}
+
+		TEST_STEP() << "All the gaps are returned and merged, the whole arena is reclaimable";
+		TEST_EXPECT(arena.IsEmpty());
+
+		auto full = arena.Allocate(1024 * 1024);
+		TEST_EXPECT(full.offset == 0);
+		TEST_EXPECT(full.size == 1024 * 1024);
+	}
+
+	// The arena of the single block (the dedicated arena) must serve the whole size, even if the size is not on the class boundary.
+	{
+		TEST_CASE("10", "Whole Size Request (Dedicated Arena)");
+
+		const size_t sizes[] = { 8294400, 7372800, 5000000, 6 * 1024 * 1024 + 1, 22369792 };
+		const size_t aligns[] = { 0, 256 };
+
+		bool passed = true;
+		for (const size_t size : sizes)
+		{
+			for (const size_t align : aligns)
+			{
+				// The size of the aligned allocation is the multiple of the alignment, so the arena has the aligned size
+				const size_t total = (align == 0) ? size : (((size + align - 1) / align) * align);
+
+				wtr::TLSFArena arena;
+				arena.Init(total);
+
+				auto whole = arena.Allocate(size, align);
+
+				TEST_INFO() << "Size : " << size << ", Align : " << align << ", offset=" << whole.offset << " size=" << whole.size;
+				passed = passed && (whole.index != wtr::TLSFArena::NULL_INDEX) && (whole.offset == 0) && (whole.size == total);
+			}
+		}
+
+		TEST_EXPECT(passed);
+	}
+
+	{
+		TEST_CASE("11", "Free All & Whole Size Again (IsEmpty)");
+
+		const size_t sizes[] = { 8294400, 5000000, 22369792 };
+
+		bool passed = true;
+		for (const size_t size : sizes)
+		{
+			wtr::TLSFArena arena;
+			arena.Init(size);
+
+			auto a = arena.Allocate(1000);
+			auto b = arena.Allocate(3000, 256);
+			auto c = arena.Allocate(70000, 4096);
+
+			arena.Deallocate(b);
+			arena.Deallocate(a);
+			arena.Deallocate(c);
+
+			auto whole = arena.Allocate(size);
+
+			TEST_INFO() << "Size : " << size << ", offset=" << whole.offset << " size=" << whole.size;
+			passed = passed && (whole.index != wtr::TLSFArena::NULL_INDEX) && (whole.offset == 0) && (whole.size == size);
+
+			arena.Deallocate(whole);
+			passed = passed && arena.IsEmpty();
+		}
+
+		TEST_EXPECT(passed);
 	}
 
 	TEST_SUITE_END();

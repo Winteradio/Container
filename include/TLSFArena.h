@@ -110,58 +110,74 @@ namespace wtr
 			m_blocks.PushBack(block);
 		}
 
+		// The size of the allocation is never smaller than the requested size
+		// If alignSize > 1, the offset is aligned by alignSize and the size is the multiple of alignSize
 		Allocation Allocate(const size_t size, const size_t alignSize = 0)
 		{
 			Allocation allocation;
+			if (size == 0)
+			{
+				return allocation;
+			}
 
 			const size_t neededSize = GetNeededSize(size, alignSize);
 
-			const size_t beginFLI = GetFLI(neededSize);
-			const size_t endFLI = GetFLI(m_totalSize);
-			for (size_t fli = beginFLI; fli <= endFLI; fli++)
+			// The gap before the aligned offset is checked at first, the worst case of the gap is searched only if it is not enough
+			size_t blockIndex = Find(neededSize);
+			if (blockIndex == NULL_INDEX || m_blocks[blockIndex].size < GetGap(m_blocks[blockIndex].offset, alignSize) + neededSize)
 			{
-				const size_t requiredSize = (1ull << fli) > neededSize ? (1ull << fli) : neededSize;
-				const size_t sli = GetSLI(requiredSize, fli);
-
-				const size_t upperSLIBit = m_freeBits[fli] & (~0ull << sli);
-				if (upperSLIBit == 0ull)
-				{
-					continue;
-				}
-
-				const size_t minSli = GetLSB(upperSLIBit);
-				size_t bucketIndex = (fli * GetNumSli()) + minSli;
-				if (bucketIndex >= m_freeIndices.Size())
-				{
-					continue;
-				}
-
-				const size_t blockIndex = m_freeIndices[bucketIndex];
-				if (m_blocks[blockIndex].size > neededSize)
-				{
-					Split(blockIndex, neededSize);
-				}
-				else
-				{
-					Remove(blockIndex);
-				}
-
-				Block& block = m_blocks[blockIndex];
-				block.free = false;
-
-				allocation.offset = block.offset;
-				allocation.size = block.size;
-				allocation.index = blockIndex;
-
-				break;
+				blockIndex = (alignSize > 1) ? Find(neededSize + alignSize - 1) : NULL_INDEX;
 			}
+
+			// The own class of the size can hold a fitting block too (ex. the arena of the single block, the size is not on the class boundary)
+			if (blockIndex == NULL_INDEX)
+			{
+				blockIndex = FindInClass(neededSize, alignSize);
+			}
+
+			if (blockIndex == NULL_INDEX)
+			{
+				return allocation;
+			}
+
+			// The gap stays as a free block, its left neighbor is not free
+			size_t gapIndex = NULL_INDEX;
+			const size_t gap = GetGap(m_blocks[blockIndex].offset, alignSize);
+			if (gap != 0)
+			{
+				Split(blockIndex, gap);
+
+				gapIndex = blockIndex;
+				blockIndex = m_blocks[gapIndex].next;
+			}
+
+			if (m_blocks[blockIndex].size > neededSize)
+			{
+				Split(blockIndex, neededSize);
+			}
+			else
+			{
+				Remove(blockIndex);
+			}
+
+			if (gapIndex != NULL_INDEX)
+			{
+				Insert(gapIndex);
+			}
+
+			Block& block = m_blocks[blockIndex];
+			block.free = false;
+
+			allocation.offset = block.offset;
+			allocation.size = block.size;
+			allocation.index = blockIndex;
 
 			m_remainedSize -= allocation.size;
 
 			return allocation;
 		}
 
-		void Free(const Allocation& allocation)
+		void Deallocate(const Allocation& allocation)
 		{
 			if (allocation.index >= m_blocks.Size())
 			{
@@ -393,6 +409,55 @@ namespace wtr
 			block.free = false;
 		}
 
+		// The head of the first free bucket which has only the blocks >= size
+		// The size is rounded up to the next size class, the blocks of its own class can be smaller
+		size_t Find(const size_t size) const
+		{
+			const size_t sizeFLI = GetFLI(size);
+			const size_t step = (sizeFLI > SL_COUNT) ? (ONE_BIT << (sizeFLI - SL_COUNT)) : ONE_BIT;
+
+			const size_t roundedSize = size + step - 1;
+			const size_t beginFLI = GetFLI(roundedSize);
+			const size_t endFLI = GetFLI(m_totalSize);
+			for (size_t fli = beginFLI; fli <= endFLI; fli++)
+			{
+				uint64_t freeBits = m_freeBits[fli];
+				if (fli == beginFLI)
+				{
+					freeBits &= (~ZERO_BIT << GetSLI(roundedSize, fli));
+				}
+
+				if (freeBits != 0)
+				{
+					return m_freeIndices[(fli * GetNumSli()) + GetLSB(freeBits)];
+				}
+			}
+
+			return NULL_INDEX;
+		}
+
+		// The first block of the own class of the size which fits the size and the gap, the blocks of the class can be smaller
+		// It is the fallback of Find, the cost is the length of the bucket
+		size_t FindInClass(const size_t size, const size_t alignSize) const
+		{
+			const size_t fli = GetFLI(size);
+			const size_t bucketIndex = (fli * GetNumSli()) + GetSLI(size, fli);
+			for (size_t blockIndex = m_freeIndices[bucketIndex]; blockIndex != NULL_INDEX; blockIndex = m_blocks[blockIndex].nextFree)
+			{
+				if (m_blocks[blockIndex].size >= GetGap(m_blocks[blockIndex].offset, alignSize) + size)
+				{
+					return blockIndex;
+				}
+			}
+
+			return NULL_INDEX;
+		}
+
+		size_t GetGap(const size_t offset, const size_t alignSize) const
+		{
+			return (alignSize > 1) ? ((alignSize - (offset % alignSize)) % alignSize) : 0;
+		}
+
 		size_t GetUnusedIndex()
 		{
 			if (m_unusedIndices.Empty())
@@ -421,7 +486,9 @@ namespace wtr
 
 		size_t GetSLI(const size_t size, const size_t firstLevel) const
 		{
-			return (size >> (firstLevel - SL_COUNT)) & (GetNumSli() - ONE_BIT);
+			// The sizes under 2^SL_COUNT have the exact classes
+			const size_t shifted = (firstLevel >= SL_COUNT) ? (size >> (firstLevel - SL_COUNT)) : (size << (SL_COUNT - firstLevel));
+			return shifted & (GetNumSli() - ONE_BIT);
 		}
 
 		size_t GetMSB(const size_t value) const

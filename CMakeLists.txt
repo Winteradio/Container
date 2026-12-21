@@ -38,6 +38,7 @@ set(HEADER_LIST
 	${HEADER_DIR}/HashSet.h
 	${HEADER_DIR}/TypeTraits.h
 	${HEADER_DIR}/Variant.h
+	${HEADER_DIR}/Function.h
 )
 
 source_group(TREE "${HEADER_DIR}" PREFIX "include" FILES ${HEADER_LIST})
