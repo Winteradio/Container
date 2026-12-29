@@ -680,13 +680,13 @@ TEST(Arena, BasicAllocateAndDeallocate)
 {
 	wtr::Arena arena;
 
-	void* memory = arena.allocate(sizeof(int));
+	void* memory = arena.Allocate(sizeof(int));
 	ASSERT_NE(memory, nullptr);
 
 	int* value = new (memory) int(42);
 	EXPECT_EQ(*value, 42);
 
-	arena.deallocate(memory);
+	arena.Deallocate(memory);
 }
 
 // Arena has no shared buffer, so writing through one block must never disturb another,
@@ -695,9 +695,9 @@ TEST(Arena, MultipleIndependentAllocations)
 {
 	wtr::Arena arena;
 
-	void* a = arena.allocate(64);
-	void* b = arena.allocate(128);
-	void* c = arena.allocate(256);
+	void* a = arena.Allocate(64);
+	void* b = arena.Allocate(128);
+	void* c = arena.Allocate(256);
 
 	EXPECT_NE(a, b);
 	EXPECT_NE(b, c);
@@ -709,31 +709,31 @@ TEST(Arena, MultipleIndependentAllocations)
 	EXPECT_EQ(static_cast<unsigned char*>(a)[63], 0xAA);
 	EXPECT_EQ(static_cast<unsigned char*>(c)[255], 0xCC);
 
-	arena.deallocate(b);
-	arena.deallocate(a);
-	arena.deallocate(c);
+	arena.Deallocate(b);
+	arena.Deallocate(a);
+	arena.Deallocate(c);
 }
 
 TEST(Arena, DefaultOperatorNewAlignment)
 {
 	wtr::Arena arena;
 
-	void* memory = arena.allocate(sizeof(double), alignof(double));
+	void* memory = arena.Allocate(sizeof(double), alignof(double));
 	EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % alignof(double), 0u);
 
-	arena.deallocate(memory);
+	arena.Deallocate(memory);
 }
 
 TEST(Arena, MoveConstructorTransfersOwnership)
 {
 	wtr::Arena source;
-	void* memory = source.allocate(32);
+	void* memory = source.Allocate(32);
 	EXPECT_NE(memory, nullptr);
 
 	wtr::Arena moved = std::move(source);
 
 	// The moved-from arena no longer owns any page, so only 'moved' may deallocate it safely.
-	moved.deallocate(memory);
+	moved.Deallocate(memory);
 	SUCCEED();
 }
 
@@ -745,7 +745,7 @@ TEST(Arena, OverAlignment)
 	{
 		for (const size_t size : { 1, 100, 70000 })
 		{
-			void* memory = arena.allocate(size, alignSize);
+			void* memory = arena.Allocate(size, alignSize);
 			ASSERT_NE(memory, nullptr);
 			EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % alignSize, 0u);
 			std::memset(memory, 0xAB, size);
@@ -757,8 +757,8 @@ TEST(Arena, UnsupportedAlignment)
 {
 	wtr::Arena arena;
 
-	EXPECT_EQ(arena.allocate(64, 0), nullptr);
-	EXPECT_EQ(arena.allocate(64, 24), nullptr);
+	EXPECT_EQ(arena.Allocate(64, 0), nullptr);
+	EXPECT_EQ(arena.Allocate(64, 24), nullptr);
 }
 
 TEST(Arena, Alignment16)
@@ -767,7 +767,7 @@ TEST(Arena, Alignment16)
 
 	for (const size_t size : { 1, 24, 100 })
 	{
-		void* memory = arena.allocate(size, 16);
+		void* memory = arena.Allocate(size, 16);
 
 		ASSERT_NE(memory, nullptr) << "Size : " << size;
 		EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % 16, 0u) << "Size : " << size;
@@ -777,29 +777,29 @@ TEST(Arena, Alignment16)
 TEST(Arena, HugeRequestFails)
 {
 	wtr::Arena arena;
-	EXPECT_EQ(arena.allocate(SIZE_MAX), nullptr);
-	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 8), nullptr);
-	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 64), nullptr);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX), nullptr);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX - 3, 8), nullptr);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX - 3, 64), nullptr);
 }
 
 TEST(LinearArena, HugeRequestFails)
 {
 	wtr::LinearArena arena;
-	EXPECT_NE(arena.allocate(64), nullptr);
-	EXPECT_EQ(arena.allocate(SIZE_MAX), nullptr);
-	EXPECT_EQ(arena.allocate(SIZE_MAX - 63, 8), nullptr);
-	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 64), nullptr);
+	EXPECT_NE(arena.Allocate(64), nullptr);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX), nullptr);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX - 63, 8), nullptr);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX - 3, 64), nullptr);
 }
 
-// Consecutive allocate<T>() calls land in the same page at increasing addresses,
+// Consecutive Allocate<T>() calls land in the same page at increasing addresses,
 // since this is a pure bump pointer, not a free-list allocator.
 TEST(LinearArena, BasicBumpAllocation)
 {
 	wtr::LinearArena arena;
 
-	int* a = new (arena.allocate<int>()) int(1);
-	int* b = new (arena.allocate<int>()) int(2);
-	int* c = new (arena.allocate<int>()) int(3);
+	int* a = new (arena.Allocate<int>()) int(1);
+	int* b = new (arena.Allocate<int>()) int(2);
+	int* c = new (arena.Allocate<int>()) int(3);
 
 	EXPECT_EQ(*a, 1);
 	EXPECT_EQ(*b, 2);
@@ -813,8 +813,8 @@ TEST(LinearArena, AlignmentWithinAPage)
 {
 	wtr::LinearArena arena;
 
-	arena.allocate(1, alignof(char)); // misalign the bump offset first
-	double* aligned = static_cast<double*>(arena.allocate(sizeof(double), alignof(double)));
+	arena.Allocate(1, alignof(char)); // misalign the bump offset first
+	double* aligned = static_cast<double*>(arena.Allocate(sizeof(double), alignof(double)));
 
 	EXPECT_EQ(reinterpret_cast<uintptr_t>(aligned) % alignof(double), 0u);
 }
@@ -824,7 +824,7 @@ TEST(LinearArena, OversizedAllocationForcesANewPage)
 	wtr::LinearArena arena;
 
 	const size_t bigSize = 128 * 1024; // bigger than Page::MIN_SIZE
-	void* big = arena.allocate(bigSize, alignof(std::max_align_t));
+	void* big = arena.Allocate(bigSize, alignof(std::max_align_t));
 
 	ASSERT_NE(big, nullptr);
 
@@ -839,10 +839,10 @@ TEST(LinearArena, MultiplePagesChainTogether)
 	wtr::LinearArena arena;
 
 	const size_t blockSize = 20 * 1024; // 4 of these exceed one 64KB page
-	void* first = arena.allocate(blockSize, alignof(std::max_align_t));
-	void* second = arena.allocate(blockSize, alignof(std::max_align_t));
-	void* third = arena.allocate(blockSize, alignof(std::max_align_t));
-	void* fourth = arena.allocate(blockSize, alignof(std::max_align_t)); // spills into a new page
+	void* first = arena.Allocate(blockSize, alignof(std::max_align_t));
+	void* second = arena.Allocate(blockSize, alignof(std::max_align_t));
+	void* third = arena.Allocate(blockSize, alignof(std::max_align_t));
+	void* fourth = arena.Allocate(blockSize, alignof(std::max_align_t)); // spills into a new page
 
 	EXPECT_NE(first, nullptr);
 	EXPECT_NE(second, nullptr);
@@ -851,18 +851,18 @@ TEST(LinearArena, MultiplePagesChainTogether)
 }
 
 // Reset() rewinds every page's bump offset back to 0 without releasing the underlying
-// memory, so the next allocate() reuses the same address as before. There is no per-object
-// deallocate() here - LinearArena only supports resetting the whole arena at once.
+// memory, so the next Allocate() reuses the same address as before. There is no per-object
+// Deallocate() here - LinearArena only supports resetting the whole arena at once.
 TEST(LinearArena, ResetReusesPageMemory)
 {
 	wtr::LinearArena arena;
 
-	int* before = new (arena.allocate<int>()) int(10);
+	int* before = new (arena.Allocate<int>()) int(10);
 	void* beforeAddr = before;
 
 	arena.Reset();
 
-	int* after = new (arena.allocate<int>()) int(20);
+	int* after = new (arena.Allocate<int>()) int(20);
 	void* afterAddr = after;
 
 	EXPECT_EQ(beforeAddr, afterAddr);
@@ -872,9 +872,9 @@ TEST(LinearArena, ResetReusesLargePage)
 {
 	wtr::LinearArena arena;
 
-	void* before = arena.allocate(128 * 1024);
+	void* before = arena.Allocate(128 * 1024);
 	arena.Reset();
-	EXPECT_EQ(arena.allocate(128 * 1024), before);
+	EXPECT_EQ(arena.Allocate(128 * 1024), before);
 }
 
 TEST(LinearArena, OverAlignment)
@@ -885,7 +885,7 @@ TEST(LinearArena, OverAlignment)
 	{
 		for (const size_t size : { 1, 100, 70000 })
 		{
-			void* memory = arena.allocate(size, alignSize);
+			void* memory = arena.Allocate(size, alignSize);
 			ASSERT_NE(memory, nullptr);
 			EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % alignSize, 0u);
 			std::memset(memory, 0xAB, size);
@@ -897,8 +897,8 @@ TEST(LinearArena, UnsupportedAlignment)
 {
 	wtr::LinearArena arena;
 
-	EXPECT_EQ(arena.allocate(64, 0), nullptr);
-	EXPECT_EQ(arena.allocate(64, 24), nullptr);
+	EXPECT_EQ(arena.Allocate(64, 0), nullptr);
+	EXPECT_EQ(arena.Allocate(64, 24), nullptr);
 }
 
 TEST(LinearArena, Alignment16)
@@ -907,8 +907,8 @@ TEST(LinearArena, Alignment16)
 
 	for (const size_t size : { 1, 24, 100 })
 	{
-		arena.allocate(1, alignof(char)); // misalign the bump offset first
-		void* memory = arena.allocate(size, 16);
+		arena.Allocate(1, alignof(char)); // misalign the bump offset first
+		void* memory = arena.Allocate(size, 16);
 
 		ASSERT_NE(memory, nullptr) << "Size : " << size;
 		EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % 16, 0u) << "Size : " << size;
@@ -918,25 +918,25 @@ TEST(LinearArena, Alignment16)
 TEST(TLSFArena, EmptyArenaAndOversizedRequest)
 {
 	wtr::TLSFArena arena;
-	EXPECT_EQ(arena.allocate(16).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_EQ(arena.Allocate(16).index, wtr::TLSFArena::NULL_INDEX);
 
 	arena.Init(0);
-	EXPECT_EQ(arena.allocate(16).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_EQ(arena.Allocate(16).index, wtr::TLSFArena::NULL_INDEX);
 
 	arena.Init(1024);
-	EXPECT_EQ(arena.allocate(SIZE_MAX, 256).index, wtr::TLSFArena::NULL_INDEX);
-	EXPECT_EQ(arena.allocate(16, SIZE_MAX).index, wtr::TLSFArena::NULL_INDEX);
-	EXPECT_NE(arena.allocate(1024).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX, 256).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_EQ(arena.Allocate(16, SIZE_MAX).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_NE(arena.Allocate(1024).index, wtr::TLSFArena::NULL_INDEX);
 }
 
 TEST(TLSFArena, InitAgainDropsOldBlocks)
 {
 	wtr::TLSFArena arena;
 	arena.Init(1024);
-	arena.allocate(512);
+	arena.Allocate(512);
 
 	arena.Init(2048);
-	const wtr::TLSFArena::Allocation whole = arena.allocate(2048);
+	const wtr::TLSFArena::Allocation whole = arena.Allocate(2048);
 	ASSERT_NE(whole.index, wtr::TLSFArena::NULL_INDEX);
 	EXPECT_EQ(whole.offset, 0u);
 	EXPECT_EQ(whole.size, 2048u);
@@ -947,38 +947,38 @@ TEST(TLSFArena, DoubleDeallocateIsIgnored)
 	wtr::TLSFArena arena;
 	arena.Init(1024);
 
-	const wtr::TLSFArena::Allocation a = arena.allocate(256);
-	const wtr::TLSFArena::Allocation b = arena.allocate(256);
-	const wtr::TLSFArena::Allocation c = arena.allocate(256);
+	const wtr::TLSFArena::Allocation a = arena.Allocate(256);
+	const wtr::TLSFArena::Allocation b = arena.Allocate(256);
+	const wtr::TLSFArena::Allocation c = arena.Allocate(256);
 
-	arena.deallocate(a);
-	arena.deallocate(a);
-	arena.deallocate(b);
-	arena.deallocate(b);
-	arena.deallocate(a);
+	arena.Deallocate(a);
+	arena.Deallocate(a);
+	arena.Deallocate(b);
+	arena.Deallocate(b);
+	arena.Deallocate(a);
 
-	const wtr::TLSFArena::Allocation x = arena.allocate(256);
-	const wtr::TLSFArena::Allocation y = arena.allocate(256);
+	const wtr::TLSFArena::Allocation x = arena.Allocate(256);
+	const wtr::TLSFArena::Allocation y = arena.Allocate(256);
 	EXPECT_NE(x.offset, y.offset);
 	EXPECT_NE(x.offset, c.offset);
 	EXPECT_NE(y.offset, c.offset);
 
-	arena.deallocate(x);
-	arena.deallocate(y);
-	arena.deallocate(c);
+	arena.Deallocate(x);
+	arena.Deallocate(y);
+	arena.Deallocate(c);
 	EXPECT_TRUE(arena.IsEmpty());
-	EXPECT_NE(arena.allocate(1024).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_NE(arena.Allocate(1024).index, wtr::TLSFArena::NULL_INDEX);
 }
 
 TEST(TLSFArena, HugeArenaDoesNotOverflow)
 {
 	wtr::TLSFArena arena;
 	arena.Init(SIZE_MAX);
-	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 8).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_EQ(arena.Allocate(SIZE_MAX - 3, 8).index, wtr::TLSFArena::NULL_INDEX);
 
 	const size_t size = wtr::TLSFArena::MAX_SIZE;
 	arena.Init(size);
-	EXPECT_EQ(arena.allocate(size - 3, size).size, size);
+	EXPECT_EQ(arena.Allocate(size - 3, size).size, size);
 }
 
 TEST(TLSFArena, InitAndSingleAllocate)
@@ -986,7 +986,7 @@ TEST(TLSFArena, InitAndSingleAllocate)
 	wtr::TLSFArena arena;
 	arena.Init(1024 * 1024);
 
-	auto alloc = arena.allocate(1000);
+	auto alloc = arena.Allocate(1000);
 
 	EXPECT_EQ(alloc.offset, 0u);
 	EXPECT_GE(alloc.size, 1000u);
@@ -997,9 +997,9 @@ TEST(TLSFArena, SequentialAllocate)
 	wtr::TLSFArena arena;
 	arena.Init(1024 * 1024);
 
-	auto a = arena.allocate(1024);
-	auto b = arena.allocate(2048);
-	auto c = arena.allocate(512);
+	auto a = arena.Allocate(1024);
+	auto b = arena.Allocate(2048);
+	auto c = arena.Allocate(512);
 
 	EXPECT_EQ(b.offset, a.offset + a.size);
 	EXPECT_EQ(c.offset, b.offset + b.size);
@@ -1010,10 +1010,10 @@ TEST(TLSFArena, FreeAndReallocate)
 	wtr::TLSFArena arena;
 	arena.Init(1024 * 1024);
 
-	auto a = arena.allocate(1024);
-	arena.deallocate(a);
+	auto a = arena.Allocate(1024);
+	arena.Deallocate(a);
 
-	auto b = arena.allocate(1024);
+	auto b = arena.Allocate(1024);
 
 	EXPECT_EQ(b.offset, a.offset);
 }
@@ -1023,21 +1023,21 @@ TEST(TLSFArena, MergeOnFree)
 	wtr::TLSFArena arena;
 	arena.Init(1024 * 1024);
 
-	auto a = arena.allocate(1024);
-	auto b = arena.allocate(1024);
-	auto c = arena.allocate(1024);
+	auto a = arena.Allocate(1024);
+	auto b = arena.Allocate(1024);
+	auto c = arena.Allocate(1024);
 
 	// Free B first : both neighbors still allocated -> no merge
-	arena.deallocate(b);
+	arena.Deallocate(b);
 
 	// Free A : right neighbor(B) is free -> merges into A
-	arena.deallocate(a);
+	arena.Deallocate(a);
 
 	// Free C : left neighbor(A+B merged) is free -> merges into one block
-	arena.deallocate(c);
+	arena.Deallocate(c);
 
 	const size_t mergedTarget = a.size + b.size + c.size;
-	auto merged = arena.allocate(mergedTarget);
+	auto merged = arena.Allocate(mergedTarget);
 
 	EXPECT_EQ(merged.offset, a.offset);
 	EXPECT_GE(merged.size, mergedTarget);
@@ -1049,16 +1049,16 @@ TEST(TLSFArena, FullCycle)
 	wtr::TLSFArena arena;
 	arena.Init(totalSize);
 
-	auto x = arena.allocate(10000);
-	auto y = arena.allocate(20000);
-	auto z = arena.allocate(5000);
+	auto x = arena.Allocate(10000);
+	auto y = arena.Allocate(20000);
+	auto z = arena.Allocate(5000);
 
 	// Free in a mixed order (not purely sequential) to exercise all merge directions
-	arena.deallocate(y);
-	arena.deallocate(x);
-	arena.deallocate(z);
+	arena.Deallocate(y);
+	arena.Deallocate(x);
+	arena.Deallocate(z);
 
-	auto full = arena.allocate(totalSize);
+	auto full = arena.Allocate(totalSize);
 
 	EXPECT_EQ(full.offset, 0u);
 	EXPECT_EQ(full.size, totalSize);
@@ -1069,22 +1069,22 @@ TEST(TLSFArena, ExactSizeMatchAndDoubleAllocationGuard)
 	wtr::TLSFArena arena;
 	arena.Init(1024 * 1024);
 
-	auto a = arena.allocate(2048);
-	auto b = arena.allocate(2048);
-	auto c = arena.allocate(2048);
+	auto a = arena.Allocate(2048);
+	auto b = arena.Allocate(2048);
+	auto c = arena.Allocate(2048);
 
 	// B is sandwiched between two still-allocated blocks, so freeing it
 	// cannot merge with either neighbor - it stays an isolated, exact-size free block.
-	arena.deallocate(b);
+	arena.Deallocate(b);
 
-	auto d = arena.allocate(2048);
+	auto d = arena.Allocate(2048);
 
 	EXPECT_EQ(d.offset, b.offset);
 	EXPECT_EQ(d.size, b.size);
 
 	// D is now allocated again (not free). Requesting the same size again must NOT
 	// hand back the same block - this guards against the exact-match double-allocation bug.
-	auto e = arena.allocate(2048);
+	auto e = arena.Allocate(2048);
 
 	EXPECT_NE(e.offset, d.offset);
 }
@@ -1096,20 +1096,20 @@ TEST(TLSFArena, MultipleFreeBlocksSharingOneSizeBucket)
 
 	// Wall off each candidate with an allocated neighbor so freeing it
 	// can never merge away - forces a,b,c to stay free at the exact same time.
-	auto a = arena.allocate(1024);
-	auto wall1 = arena.allocate(1024);
-	auto b = arena.allocate(1024);
-	auto wall2 = arena.allocate(1024);
-	auto c = arena.allocate(1024);
-	auto wall3 = arena.allocate(1024);
+	auto a = arena.Allocate(1024);
+	auto wall1 = arena.Allocate(1024);
+	auto b = arena.Allocate(1024);
+	auto wall2 = arena.Allocate(1024);
+	auto c = arena.Allocate(1024);
+	auto wall3 = arena.Allocate(1024);
 
-	arena.deallocate(a);
-	arena.deallocate(b);
-	arena.deallocate(c);
+	arena.Deallocate(a);
+	arena.Deallocate(b);
+	arena.Deallocate(c);
 
-	auto d = arena.allocate(1024);
-	auto e = arena.allocate(1024);
-	auto f = arena.allocate(1024);
+	auto d = arena.Allocate(1024);
+	auto e = arena.Allocate(1024);
+	auto f = arena.Allocate(1024);
 
 	std::vector<size_t> expected = { a.offset, b.offset, c.offset };
 	std::vector<size_t> actual = { d.offset, e.offset, f.offset };
@@ -1126,19 +1126,19 @@ TEST(TLSFArena, NeverSmallerThanTheRequest)
 	wtr::TLSFArena arena;
 	arena.Init(4 * 1024 * 1024);
 
-	auto a = arena.allocate(4096);
-	auto wall = arena.allocate(100);
+	auto a = arena.Allocate(4096);
+	auto wall = arena.Allocate(100);
 
-	arena.deallocate(a);
+	arena.Deallocate(a);
 
-	auto b = arena.allocate(4097);
+	auto b = arena.Allocate(4097);
 
 	EXPECT_NE(b.index, wtr::TLSFArena::NULL_INDEX);
 	EXPECT_GE(b.size, 4097u);
 	EXPECT_NE(b.offset, a.offset);
 
-	arena.deallocate(wall);
-	arena.deallocate(b);
+	arena.Deallocate(wall);
+	arena.Deallocate(b);
 	EXPECT_TRUE(arena.IsEmpty());
 }
 
@@ -1153,8 +1153,8 @@ TEST(TLSFArena, AlignedOffset)
 	for (const size_t align : aligns)
 	{
 		// An odd sized block in front shifts the offset, so each alignment needs a gap
-		allocations.push_back(arena.allocate(1));
-		auto a = arena.allocate(100, align);
+		allocations.push_back(arena.Allocate(1));
+		auto a = arena.Allocate(100, align);
 
 		EXPECT_NE(a.index, wtr::TLSFArena::NULL_INDEX) << "Align : " << align;
 		EXPECT_EQ(a.offset % align, 0u) << "Align : " << align;
@@ -1165,13 +1165,13 @@ TEST(TLSFArena, AlignedOffset)
 
 	for (const auto& allocation : allocations)
 	{
-		arena.deallocate(allocation);
+		arena.Deallocate(allocation);
 	}
 
 	// All the gaps are returned and merged, the whole arena is reclaimable
 	EXPECT_TRUE(arena.IsEmpty());
 
-	auto full = arena.allocate(1024 * 1024);
+	auto full = arena.Allocate(1024 * 1024);
 	EXPECT_EQ(full.offset, 0u);
 	EXPECT_EQ(full.size, 1024u * 1024u);
 }
@@ -1192,7 +1192,7 @@ TEST(TLSFArena, WholeSizeRequest)
 			wtr::TLSFArena arena;
 			arena.Init(total);
 
-			auto whole = arena.allocate(size, align);
+			auto whole = arena.Allocate(size, align);
 
 			EXPECT_NE(whole.index, wtr::TLSFArena::NULL_INDEX) << "Size : " << size << ", Align : " << align;
 			EXPECT_EQ(whole.offset, 0u) << "Size : " << size << ", Align : " << align;
@@ -1210,21 +1210,21 @@ TEST(TLSFArena, FreeAllAndWholeSizeAgain)
 		wtr::TLSFArena arena;
 		arena.Init(size);
 
-		auto a = arena.allocate(1000);
-		auto b = arena.allocate(3000, 256);
-		auto c = arena.allocate(70000, 4096);
+		auto a = arena.Allocate(1000);
+		auto b = arena.Allocate(3000, 256);
+		auto c = arena.Allocate(70000, 4096);
 
-		arena.deallocate(b);
-		arena.deallocate(a);
-		arena.deallocate(c);
+		arena.Deallocate(b);
+		arena.Deallocate(a);
+		arena.Deallocate(c);
 
-		auto whole = arena.allocate(size);
+		auto whole = arena.Allocate(size);
 
 		EXPECT_NE(whole.index, wtr::TLSFArena::NULL_INDEX) << "Size : " << size;
 		EXPECT_EQ(whole.offset, 0u) << "Size : " << size;
 		EXPECT_EQ(whole.size, size);
 
-		arena.deallocate(whole);
+		arena.Deallocate(whole);
 		EXPECT_TRUE(arena.IsEmpty()) << "Size : " << size;
 	}
 }

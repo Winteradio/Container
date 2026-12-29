@@ -22,8 +22,8 @@ Provides `DynamicArray`, `StaticArray`, `List`, `HashMap`, `HashSet`, and `Varia
 
 ### Arena
 
-- Each `allocate` call requests one block with `::operator new`
-- Blocks are linked in a page list, so `deallocate` frees them one by one
+- Each `Allocate` call requests one block with `::operator new`
+- Blocks are linked in a page list, so `Deallocate` frees them one by one
 - The destructor releases everything that is left
 - Containers take the `Allocator` as a template parameter
 
@@ -61,8 +61,8 @@ int main()
 	// Offset-only TLSF suballocator
 	wtr::TLSFArena arena;
 	arena.Init(1024 * 1024);
-	auto a = arena.allocate(4096);
-	arena.deallocate(a); // Returns the range to the free list.
+	auto a = arena.Allocate(4096);
+	arena.Deallocate(a); // Returns the range to the free list.
 }
 ```
 
@@ -96,12 +96,12 @@ The tests are in `demofile` and build as `ContainerDemo`.
 
 ### Arena · LinearArena
 
-- `allocate` returns `nullptr` when the alignment is not a power of two
-- `LinearArena::deallocate` does nothing. Use `Reset` to reclaim the memory
+- `Allocate` returns `nullptr` when the alignment is not a power of two
+- `LinearArena::Deallocate` does nothing. Use `Reset` to reclaim the memory
 
 ### TLSFArena
 
-- `allocate` with an `alignSize` can occasionally return `NULL_INDEX` even though a fitting block exists, because it does not search every free block
+- `Allocate` with an `alignSize` can occasionally return `NULL_INDEX` even though a fitting block exists, because it does not search every free block
 
 ## Related
 
