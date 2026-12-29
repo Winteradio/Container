@@ -21,6 +21,8 @@
 #include <type_traits>
 #include <cstring>
 #include <cstdint>
+#include <unordered_map>
+#include <random>
 
 class LogEnvironment : public ::testing::Environment
 {
@@ -674,6 +676,165 @@ TEST(HashMap, RehashStressTest)
 	}
 
 	EXPECT_EQ(map.Size(), static_cast<size_t>(count));
+}
+
+TEST(HashMap, ReserveHoldsTheElementsWithoutRehash)
+{
+	wtr::HashMap<int, int> map;
+	map.Reserve(1000);
+
+	const size_t slotCount = map.MaxSize();
+	for (int i = 0; i < 1000; ++i)
+	{
+		map[i] = i;
+	}
+
+	EXPECT_EQ(map.MaxSize(), slotCount);
+	EXPECT_EQ(map.Size(), 1000u);
+}
+
+TEST(HashMap, RehashToSmallerKeepsElements)
+{
+	wtr::HashMap<int, int> map;
+	for (int i = 0; i < 100; ++i)
+	{
+		map[i] = i;
+	}
+
+	map.Rehash(1);
+	EXPECT_EQ(map.Size(), 100u);
+	for (int i = 0; i < 100; ++i)
+	{
+		EXPECT_TRUE(map.Contains(i)) << "Key : " << i;
+	}
+}
+
+TEST(HashMap, TryEmplaceKeepsTheArgumentsOfTheExistingKey)
+{
+	wtr::HashMap<int, std::string> map;
+	map[1] = "first";
+
+	std::string text = "The text longer than the small string buffer";
+	EXPECT_FALSE(map.TryEmplace(1, std::move(text)).second);
+	EXPECT_EQ(text, "The text longer than the small string buffer");
+}
+
+TEST(HashMap, InsertUsesTheComparer)
+{
+	struct LastDigitHasher
+	{
+		size_t operator()(const int key) const
+		{
+			return static_cast<size_t>(key % 10);
+		}
+	};
+
+	struct LastDigitComparer
+	{
+		bool operator()(const int lhs, const int rhs) const
+		{
+			return lhs % 10 == rhs % 10;
+		}
+	};
+
+	wtr::HashMap<int, int, LastDigitHasher, LastDigitComparer> map;
+	EXPECT_TRUE(map.Emplace(3, 1).second);
+	EXPECT_FALSE(map.Emplace(13, 2).second);
+	EXPECT_EQ(map.Size(), 1u);
+	EXPECT_EQ(map.At(23), 1);
+}
+
+TEST(HashMap, EraseReturnsTheNextElement)
+{
+	wtr::HashMap<int, int> map;
+	EXPECT_TRUE(map.Erase(1) == map.End());
+	EXPECT_TRUE(map.Erase(map.End()) == map.End());
+
+	map[1] = 1;
+	EXPECT_TRUE(map.Erase(1) == map.End());
+
+	for (int i = 0; i < 100; ++i)
+	{
+		map[i] = i;
+	}
+
+	size_t evenCount = 0;
+	for (auto itr = map.Begin(); itr != map.End();)
+	{
+		if (itr->first % 2 == 0)
+		{
+			itr = map.Erase(itr);
+		}
+		else
+		{
+			++itr;
+		}
+	}
+
+	for (const auto& [key, value] : map)
+	{
+		evenCount += (key % 2 == 0) ? 1 : 0;
+	}
+
+	EXPECT_EQ(evenCount, 0u);
+	EXPECT_EQ(map.Size(), 50u);
+
+	// The key is erased even if the returned iterator is not used, and the iterator can be erased again
+	map.Clear();
+	map[1] = 1;
+	map[2] = 2;
+	map[3] = 3;
+	map.Erase(map.Erase(map.Begin()));
+	EXPECT_EQ(map.Size(), 1u);
+	EXPECT_TRUE(++map.Begin() == map.End());
+}
+
+TEST(HashMap, SameAsTheStandardMap)
+{
+	// The few hash values make long probes, erasing shifts the slots over the end of the list
+	struct NarrowHasher
+	{
+		size_t operator()(const int key) const
+		{
+			return static_cast<size_t>(key % 7) * 13;
+		}
+	};
+
+	wtr::HashMap<int, std::string, NarrowHasher> map;
+	std::unordered_map<int, std::string> expected;
+	std::mt19937 generator(1);
+
+	for (int step = 0; step < 20000; ++step)
+	{
+		const int key = static_cast<int>(generator() % 200);
+		const unsigned int action = generator() % 5;
+		if (action < 2)
+		{
+			map[key] = std::to_string(step);
+			expected[key] = std::to_string(step);
+		}
+		else if (action == 2)
+		{
+			EXPECT_EQ(map.Insert({ key, "inserted" }).second, expected.insert({ key, "inserted" }).second);
+		}
+		else
+		{
+			const auto next = map.Erase(key);
+			expected.erase(key);
+			ASSERT_TRUE(next == map.End() || expected.count(next->first) == 1);
+		}
+
+		ASSERT_EQ(map.Size(), expected.size());
+	}
+
+	size_t count = 0;
+	for (const auto& [key, value] : map)
+	{
+		ASSERT_EQ(expected.at(key), value);
+		count++;
+	}
+
+	EXPECT_EQ(count, expected.size());
 }
 
 TEST(Arena, BasicAllocateAndDeallocate)

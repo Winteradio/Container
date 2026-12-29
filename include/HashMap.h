@@ -29,17 +29,7 @@ namespace wtr
 
 		Value& operator[](const Key& key)
 		{
-			auto itr = this->Find(key);
-			if (itr == this->End())
-			{
-				auto inserted = this->Emplace(key, Value{}).first;
-				
-				return inserted->second;
-			}
-			else
-			{
-				return itr->second;
-			}
+			return TryEmplace(key).first->second;
 		}
 
 		const Value& operator[](const Key& key) const
@@ -73,15 +63,17 @@ namespace wtr
 		template<typename... Args>
 		std::pair<typename Base::Iterator, bool> TryEmplace(const Key& key, Args&&... args)
 		{
-			auto itr = this->Find(key);
-			if (itr != this->End())
+			const size_t hash = Hasher()(key);
+
+			size_t index = 0;
+			size_t psl = 0;
+			if (this->FindSlot(key, hash, index, psl))
 			{
-				return std::make_pair(itr, false);
+				return std::make_pair(typename Base::Iterator(*this, index), false);
 			}
-			else
-			{
-				return this->Emplace(key, Value{ std::forward<Args>(args)... });
-			}
+
+			typename Base::Slot newSlot(static_cast<int16_t>(psl), key, Value{ std::forward<Args>(args)... });
+			return std::make_pair(this->InsertSlot(newSlot, hash, index), true);
 		}
 	};
 };
