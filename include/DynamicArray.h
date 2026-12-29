@@ -215,7 +215,7 @@ namespace wtr
 				m_size = other.m_size;
 				m_capacity = other.m_size;
 
-				m_data = static_cast<T*>(m_allocator.Allocate(sizeof(T) * m_capacity, alignof(T)));
+				m_data = static_cast<T*>(m_allocator.allocate(sizeof(T) * m_capacity, alignof(T)));
 
 				for (size_t index = 0; index < m_size; index++)
 				{
@@ -238,7 +238,7 @@ namespace wtr
 			~DynamicArray()
 			{
 				Clear();
-				m_allocator.Deallocate(m_data);
+				m_allocator.deallocate(m_data);
 			}
 
 			DynamicArray& operator=(const DynamicArray& other)
@@ -249,8 +249,8 @@ namespace wtr
 
 					if (m_capacity < other.m_size)
 					{
-						m_allocator.Deallocate(m_data);
-						m_data = static_cast<T*>(m_allocator.Allocate(sizeof(T) * other.m_size, alignof(T)));
+						m_allocator.deallocate(m_data);
+						m_data = static_cast<T*>(m_allocator.allocate(sizeof(T) * other.m_size, alignof(T)));
 					}
 
 					m_size = other.m_size;
@@ -501,7 +501,7 @@ namespace wtr
 		{
 			if (newCapacity > m_capacity)
 			{
-				T* newData = static_cast<T*>(m_allocator.Allocate(sizeof(T) * newCapacity, alignof(T)));
+				T* newData = static_cast<T*>(m_allocator.allocate(sizeof(T) * newCapacity, alignof(T)));
 
 				for (size_t index = 0; index < m_size; index++)
 				{
@@ -510,7 +510,7 @@ namespace wtr
 					m_data[index].~T();
 				}
 
-				m_allocator.Deallocate(m_data);
+				m_allocator.deallocate(m_data);
 				m_capacity = newCapacity;
 				m_data = newData;
 			}
@@ -582,7 +582,7 @@ namespace wtr
 			const size_t newSize = diffIndex + m_size;
 			Resize(newSize);
 
-			for (size_t index = m_size - 1; index > pos.m_index + diffIndex; index--)
+			for (size_t index = m_size - 1; index >= pos.m_index + diffIndex; index--)
 			{
 				m_data[index] = std::move(m_data[index - diffIndex]);
 			}

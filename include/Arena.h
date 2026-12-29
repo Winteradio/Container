@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <new>
 
-// The alignment which operator new guarantees (MSVC : 16, max_align_t is 8)
+// The alignment which operator new guarantees by default (MSVC : 16, max_align_t is 8)
 #ifdef __STDCPP_DEFAULT_NEW_ALIGNMENT__
 #define WTR_ARENA_MAX_ALIGN __STDCPP_DEFAULT_NEW_ALIGNMENT__
 #else
@@ -22,11 +22,13 @@ namespace wtr
 				Page* next;
 				Page* prev;
 				void* data;
+				size_t alignSize;
 
 				Page()
 					: next(nullptr)
 					, prev(nullptr)
 					, data(nullptr)
+					, alignSize(0)
 				{}
 
 				~Page() = default;
@@ -82,26 +84,27 @@ namespace wtr
 
 		public :
 			template<typename T>
-			void* Allocate()
+			void* allocate()
 			{
-				return Allocate(sizeof(T), alignof(T));
+				return allocate(sizeof(T), alignof(T));
 			}
 
-			// The alignment over the new alignment is not supported by operator new, it returns nullptr
-			void* Allocate(const size_t memorySize, const size_t alignSizeInput = WTR_ARENA_MAX_ALIGN)
+			// The alignment must be a power of two, otherwise it returns nullptr
+			void* allocate(const size_t memorySize, const size_t alignSizeInput = WTR_ARENA_MAX_ALIGN)
 			{
-				if (alignSizeInput == 0 || alignSizeInput > WTR_ARENA_MAX_ALIGN)
+				if (alignSizeInput == 0 || (alignSizeInput & (alignSizeInput - 1)) != 0)
 				{
 					return nullptr;
 				}
 
-				// The page header after the memory must be aligned too
 				const size_t alignSize = (alignSizeInput > alignof(Page)) ? alignSizeInput : alignof(Page);
 				const size_t paddingSize = (alignSize - (memorySize % alignSize)) % alignSize;
 				const size_t offsetSize = memorySize + paddingSize;
 				const size_t totalSize = offsetSize + sizeof(Page);
 
-				void* memory = ::operator new(totalSize, std::nothrow);
+				void* memory = (alignSize > WTR_ARENA_MAX_ALIGN)
+					? ::operator new(totalSize, std::align_val_t(alignSize), std::nothrow)
+					: ::operator new(totalSize, std::nothrow);
 				if (nullptr == memory)
 				{
 					return nullptr;
@@ -111,6 +114,7 @@ namespace wtr
 				
 				Page* newPage = new (pageOffset) Page();
 				newPage->data = memory;
+				newPage->alignSize = alignSize;
 
 				m_end.prev->next = newPage;
 				newPage->prev = m_end.prev;
@@ -120,7 +124,7 @@ namespace wtr
 				return memory;
 			}
 
-			void Deallocate(void* pointer)
+			void deallocate(void* pointer)
 			{
 				if (nullptr == pointer)
 				{
@@ -135,9 +139,7 @@ namespace wtr
 
 					if (pointer == now->data)
 					{
-						now->~Page();
-
-						::operator delete(pointer);
+						Free(now);
 
 						prev->next = next;
 						next->prev = prev;
@@ -150,6 +152,23 @@ namespace wtr
 			}
 
 		private :
+			void Free(Page* page)
+			{
+				void* memory = page->data;
+				const size_t alignSize = page->alignSize;
+
+				page->~Page();
+
+				if (alignSize > WTR_ARENA_MAX_ALIGN)
+				{
+					::operator delete(memory, std::align_val_t(alignSize));
+				}
+				else
+				{
+					::operator delete(memory);
+				}
+			}
+
 			void Release()
 			{
 				Page* now = m_end.next;
@@ -159,8 +178,7 @@ namespace wtr
 
 					if (nullptr != now->data)
 					{
-						now->~Page();
-						::operator delete(now->data);
+						Free(now);
 					}
 
 					now = next;

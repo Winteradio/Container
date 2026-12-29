@@ -14,7 +14,7 @@ namespace wtr
 	{
 	public :
 		using Base = HashTable<Value, Value, Hasher, Comparer, Selector, Allocator>;
-		using Base::HashTable;
+		using Base::Base;
 	};
 };
 

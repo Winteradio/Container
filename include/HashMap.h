@@ -23,7 +23,7 @@ namespace wtr
 	{
 	public :
 		using Base = HashTable<Key, std::pair<Key, Value>, Hasher, Comparer, Selector, Allocator>;
-		using Base::HashTable;
+		using Base::Base;
 
 		using MappedType = Value;
 
@@ -71,7 +71,7 @@ namespace wtr
 		}
 
 		template<typename... Args>
-		std::pair<typename Base::HashTable::Iterator, bool> TryEmplace(const Key& key, Args&&... args)
+		std::pair<typename Base::Iterator, bool> TryEmplace(const Key& key, Args&&... args)
 		{
 			auto itr = this->Find(key);
 			if (itr != this->End())

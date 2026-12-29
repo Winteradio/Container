@@ -95,6 +95,12 @@ namespace wtr
 		{
 			m_totalSize = GetNeededSize(totalSize);
 			m_remainedSize = m_totalSize;
+
+			m_freeBits.Fill(ZERO_BIT);
+			m_freeIndices.Fill(NULL_INDEX);
+			m_blocks.Clear();
+			m_unusedIndices.Clear();
+
 			if (m_totalSize == 0)
 			{
 				return;
@@ -116,7 +122,7 @@ namespace wtr
 
 		// The size of the allocation is never smaller than the requested size
 		// If alignSize > 1, the offset is aligned by alignSize and the size is the multiple of alignSize
-		Allocation Allocate(const size_t size, const size_t alignSize = 0)
+		Allocation allocate(const size_t size, const size_t alignSize = 0)
 		{
 			Allocation allocation;
 			if (size == 0 || size > m_totalSize || alignSize > m_totalSize)
@@ -181,16 +187,20 @@ namespace wtr
 			return allocation;
 		}
 
-		void Deallocate(const Allocation& allocation)
+		void deallocate(const Allocation& allocation)
 		{
 			if (allocation.index >= m_blocks.Size())
 			{
 				return;
 			}
 
-			m_remainedSize += allocation.size;
-
 			Block& block = m_blocks[allocation.index];
+			if (block.free)
+			{
+				return;
+			}
+
+			m_remainedSize += allocation.size;
 			block.free = true;
 			const size_t leftIndex = block.prev;
 			const size_t rightIndex = block.next;
@@ -288,6 +298,8 @@ namespace wtr
 			Update(baseIndex);
 			Insert(baseIndex);
 
+			// Marked as free, so that the second deallocate of the merged block is ignored
+			merged.free = true;
 			m_unusedIndices.PushBack(mergedIndex);
 
 			return true;

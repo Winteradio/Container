@@ -1,6 +1,8 @@
 # Container
 
-A header-only C++17 container and allocator library for data with different sizes and lifetimes. It provides `DynamicArray`, `StaticArray`, `List`, `HashMap`, `HashSet`, and `Variant` in the `wtr` namespace.
+A header-only C++17 container and allocator library for data with different sizes and lifetimes.
+
+Provides `DynamicArray`, `StaticArray`, `List`, `HashMap`, `HashSet`, and `Variant` in the `wtr` namespace.
 
 | | |
 |---|---|
@@ -11,10 +13,30 @@ A header-only C++17 container and allocator library for data with different size
 
 ## Design
 
-- **Robin Hood hashing.** Each slot in `HashMap` and `HashSet` stores its probe sequence length (PSL, the distance from its home slot), and the table doubles at 70% load. Insertion swaps with an entry closer to its home slot, and deletion shifts following entries back so no tombstones are left.
-- **Arena.** Each `Allocate` call requests a heap block with `::operator new` and links it into a page list so `Deallocate` frees pointers individually and destruction releases the rest. Containers take `Allocator` as a template parameter to swap strategies.
-- **LinearArena.** It bumps an offset inside 64 KB (or larger) pages and reclaims all memory at once with `Reset()`. That avoids per-object deallocation for scratch or frame-scoped data.
-- **TLSFArena.** It manages byte offsets rather than memory, so the same Two-Level Segregated Fit allocator can divide a GPU heap. A size-class bitmap finds a free bucket, and freed neighbors merge back together.
+### Robin Hood Hashing
+
+- Each slot of `HashMap` and `HashSet` stores its PSL, the distance from the home slot
+- Insertion swaps with an entry that is closer to its home slot
+- Deletion shifts the following entries back, so no tombstones are left
+- The table doubles its capacity at a 70% load factor
+
+### Arena
+
+- Each `allocate` call requests one block with `::operator new`
+- Blocks are linked in a page list, so `deallocate` frees them one by one
+- The destructor releases everything that is left
+- Containers take the `Allocator` as a template parameter
+
+### LinearArena
+
+- Advances an offset inside pages of 64 KB or more
+- `Reset()` reclaims all memory at once, for scratch or per-frame data
+
+### TLSFArena
+
+- Manages byte offsets instead of memory, so it can also divide a GPU heap
+- A size-class bitmap finds a free bucket
+- Freed neighbors merge back into one block
 
 ## Example
 
@@ -39,36 +61,55 @@ int main()
 	// Offset-only TLSF suballocator
 	wtr::TLSFArena arena;
 	arena.Init(1024 * 1024);
-	auto a = arena.Allocate(4096);
-	arena.Free(a); // Returns the range to the free list.
+	auto a = arena.allocate(4096);
+	arena.deallocate(a); // Returns the range to the free list.
 }
 ```
 
 ## Build
 
-Tested on Windows with MSVC in Release mode. Requires C++17 and CMake 3.20 or later.
+- Requires C++17 and CMake 3.20 or later
+- Tested on Windows (MSVC) and Linux (GCC 13, Clang 18)
+- The first configure downloads googletest
 
-```powershell
+```sh
 git clone --recursive https://github.com/Winteradio/Container.git
 cd Container
 cmake -S . -B build
 cmake --build build --config Release
+ctest --test-dir build -C Release
 ```
 
-Container is header-only (`INTERFACE` target `ContainerProject`). The demo builds by default at `build/Release/ContainerDemo.exe`; pass `-DCONTAINER_DEMO_FILE=OFF` to skip it.
+Container is header-only, as the `INTERFACE` target `ContainerProject`.<br>
+The tests are in `demofile` and build as `ContainerDemo`.
+
+| Option | Effect |
+|---|---|
+| `-DCMAKE_BUILD_TYPE=Release` | Release build on Linux |
+| `-DCONTAINER_DEMO_FILE=OFF` | Skip the tests and the googletest download |
 
 ## Limits
 
-- `TLSFArena::Allocate` with an `alignSize` can occasionally return `NULL_INDEX` even though a fitting block exists, because it does not search every free block.
-- References and iterators into `HashMap` can become invalid after any insertion or deletion, because entries move between slots.
-- `LinearArena::Deallocate` does nothing. The memory is released all at once by `Reset`.
-- `Arena` and `LinearArena` return `nullptr` for an alignment of 0 or above the default `operator new` alignment (16 bytes on MSVC x64).
+### HashMap · HashSet
+
+- Insertion, deletion, and `Reserve` can move entries, so references and iterators may become invalid
+
+### Arena · LinearArena
+
+- `allocate` returns `nullptr` when the alignment is not a power of two
+- `LinearArena::deallocate` does nothing. Use `Reset` to reclaim the memory
+
+### TLSFArena
+
+- `allocate` with an `alignSize` can occasionally return `NULL_INDEX` even though a fitting block exists, because it does not search every free block
 
 ## Related
 
-Used by [Game-Engine](https://github.com/Winteradio/Game-Engine), [ECS-with-Scene-and-Node](https://github.com/Winteradio/ECS-with-Scene-and-Node), [MemoryPool](https://github.com/Winteradio/MemoryPool), and [Reflection](https://github.com/Winteradio/Reflection).
-
-Uses [CMake](https://github.com/Winteradio/CMake) for build setup and [Log](https://github.com/Winteradio/Log) for the demo executable.
+| Repository | Relation |
+|---|---|
+| [Game-Engine](https://github.com/Winteradio/Game-Engine), [ECS](https://github.com/Winteradio/ECS-with-Scene-and-Node), [MemoryPool](https://github.com/Winteradio/MemoryPool), [Reflection](https://github.com/Winteradio/Reflection) | Use Container |
+| [CMake](https://github.com/Winteradio/CMake) | Build setup |
+| [Log](https://github.com/Winteradio/Log) | Test output |
 
 ## License
 

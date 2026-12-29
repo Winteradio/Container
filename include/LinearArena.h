@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <new>
 
-// The alignment which operator new guarantees (MSVC : 16, max_align_t is 8)
+// The alignment which operator new guarantees by default (MSVC : 16, max_align_t is 8)
 #ifndef WTR_ARENA_MAX_ALIGN
 #ifdef __STDCPP_DEFAULT_NEW_ALIGNMENT__
 #define WTR_ARENA_MAX_ALIGN __STDCPP_DEFAULT_NEW_ALIGNMENT__
@@ -40,13 +40,7 @@ namespace wtr
 			{
 			}
 
-			~Page()
-			{
-				if (nullptr != data)
-				{
-					delete data;
-				}
-			}
+			~Page() = default;
 
 			bool isFull() const
 			{
@@ -106,18 +100,18 @@ namespace wtr
 
 	public:
 		template<typename T>
-		void* Allocate()
+		void* allocate()
 		{
 			const size_t objectSize = sizeof(T);
 			const size_t alignSize = alignof(T);
 
-			return Allocate(objectSize, alignSize);
+			return allocate(objectSize, alignSize);
 		}
 
-		// The alignment over the new alignment is not supported by operator new, it returns nullptr
-		void* Allocate(const size_t objectSize, const size_t alignSize = WTR_ARENA_MAX_ALIGN)
+		// The alignment must be a power of two, otherwise it returns nullptr
+		void* allocate(const size_t objectSize, const size_t alignSize = WTR_ARENA_MAX_ALIGN)
 		{
-			if (alignSize == 0 || alignSize > WTR_ARENA_MAX_ALIGN)
+			if (alignSize == 0 || (alignSize & (alignSize - 1)) != 0)
 			{
 				return nullptr;
 			}
@@ -125,7 +119,9 @@ namespace wtr
 			Page* fitPage = GetPage(objectSize, alignSize);
 			if (fitPage == &m_end)
 			{
-				const size_t pageSize = MAX(objectSize, Page::MIN_SIZE);
+				// The page starts at the default alignment, so the larger one needs the room for the padding
+				const size_t neededSize = objectSize + ((alignSize > WTR_ARENA_MAX_ALIGN) ? alignSize : 0);
+				const size_t pageSize = MAX(neededSize, Page::MIN_SIZE);
 				const size_t pageAlignSize = alignof(Page);
 				const size_t pagePaddingSize = (pageAlignSize - (pageSize % pageAlignSize)) % pageAlignSize;
 				const size_t pageOffsetSize = pageSize + pagePaddingSize;
@@ -152,7 +148,7 @@ namespace wtr
 				fitPage = newPage;
 			}
 
-			size_t paddingSize = (alignSize - (fitPage->offset % alignSize)) % alignSize;
+			size_t paddingSize = GetPadding(*fitPage, alignSize);
 			size_t totalSize = objectSize + paddingSize;
 
 			void* memoryStart = static_cast<void*>(static_cast<uint8_t*>(fitPage->data) + fitPage->offset + paddingSize);
@@ -163,7 +159,7 @@ namespace wtr
 		}
 
 		// The memory is released all at once by Reset(), so nothing to do for one pointer
-		void Deallocate(void* pointer)
+		void deallocate(void* pointer)
 		{
 			(void)pointer;
 		}
@@ -180,6 +176,12 @@ namespace wtr
 		}
 
 	private :
+		size_t GetPadding(const Page& page, const size_t alignSize) const
+		{
+			const uintptr_t address = reinterpret_cast<uintptr_t>(page.data) + page.offset;
+			return (alignSize - (address % alignSize)) % alignSize;
+		}
+
 		Page* GetPage(const size_t objectSize, const size_t alignSize)
 		{
 			Page* fitPage = &m_end;
@@ -187,9 +189,9 @@ namespace wtr
 
 			while (current != &m_end)
 			{
-				size_t paddingSize = (alignSize - (current->offset % alignSize)) % alignSize;
+				size_t paddingSize = GetPadding(*current, alignSize);
 				size_t totalSize = objectSize + paddingSize;
-				if (!current->isFull() && current->offset + totalSize < current->size)
+				if (!current->isFull() && current->offset + totalSize <= current->size)
 				{
 					fitPage = current;
 					break;
@@ -210,7 +212,10 @@ namespace wtr
 
 				if (nullptr != now->data)
 				{
+					// The page is inside of its own memory
+					void* memory = now->data;
 					now->~Page();
+					::operator delete(memory);
 				}
 
 				now = next;

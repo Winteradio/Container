@@ -371,7 +371,10 @@ namespace wtr
 
 		void Reserve(const size_t newCapacity)
 		{
-			m_slotList.Resize(newCapacity);
+			if (newCapacity > m_slotList.Size())
+			{
+				Rehash(newCapacity);
+			}
 		}
 
 		void Rehash(const size_t newSize)

@@ -9,6 +9,8 @@
 #endif
 
 #include "TypeTraits.h"
+#include <type_traits>
+#include <utility>
 
 namespace std
 {
@@ -231,14 +233,14 @@ namespace wtr
 				Move(std::move(_other));
 			}
 
-			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value>>
+			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value, void>::Type>
 			Variant(const T& _value)
 				: m_nCurrentIndex(-1)
 			{
 				Set(_value);
 			}
 
-			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value>>
+			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value && !std::is_lvalue_reference<T>::value, void>::Type>
 			Variant(T&& _value)
 				: m_nCurrentIndex(-1)
 			{
@@ -265,7 +267,7 @@ namespace wtr
 				return *this;
 			}
 
-			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value>>
+			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value, void>::Type>
 			Variant& operator=(const T& _value)
 			{
 				Set(_value);
@@ -273,7 +275,7 @@ namespace wtr
 				return *this;
 			}
 
-			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value>>
+			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value && !std::is_lvalue_reference<T>::value, void>::Type>
 			Variant& operator=(T&& _value)
 			{
 				Set(std::move(_value));
