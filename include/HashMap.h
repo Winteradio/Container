@@ -72,7 +72,7 @@ namespace wtr
 				return std::make_pair(typename Base::Iterator(*this, index), false);
 			}
 
-			typename Base::Slot newSlot(static_cast<int16_t>(psl), key, Value{ std::forward<Args>(args)... });
+			typename Base::Slot newSlot(static_cast<int32_t>(psl), key, Value{ std::forward<Args>(args)... });
 			return std::make_pair(this->InsertSlot(newSlot, hash, index), true);
 		}
 	};

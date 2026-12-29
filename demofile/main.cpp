@@ -791,12 +791,12 @@ TEST(HashMap, EraseReturnsTheNextElement)
 
 TEST(HashMap, SameAsTheStandardMap)
 {
-	// The few hash values make long probes, erasing shifts the slots over the end of the list
+	// The elements start at the last slots, so the probes and the shifts go over the end of the list
 	struct NarrowHasher
 	{
 		size_t operator()(const int key) const
 		{
-			return static_cast<size_t>(key % 7) * 13;
+			return SIZE_MAX - static_cast<size_t>(key % 7);
 		}
 	};
 

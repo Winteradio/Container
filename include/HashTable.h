@@ -43,7 +43,7 @@ namespace wtr
 		struct Slot
 		{
 			Data data;
-			int16_t psl;
+			int32_t psl;
 
 			Slot()
 				: data{}
@@ -63,7 +63,7 @@ namespace wtr
 			}
 
 			template<typename... Args>
-			Slot(const int16_t psl, Args&&... args)
+			Slot(const int32_t psl, Args&&... args)
 				: data{ std::forward<Args>(args)... }
 				, psl(psl)
 			{}
@@ -452,7 +452,7 @@ namespace wtr
 				return std::make_pair(Iterator(*this, index), false);
 			}
 
-			Slot newSlot(static_cast<int16_t>(psl), data);
+			Slot newSlot(static_cast<int32_t>(psl), data);
 			return std::make_pair(InsertSlot(newSlot, hash, index), true);
 		}
 
@@ -469,7 +469,7 @@ namespace wtr
 				return std::make_pair(Iterator(*this, index), false);
 			}
 
-			newSlot.psl = static_cast<int16_t>(psl);
+			newSlot.psl = static_cast<int32_t>(psl);
 			return std::make_pair(InsertSlot(newSlot, hash, index), true);
 		}
 
@@ -663,7 +663,7 @@ namespace wtr
 
 				size_t psl = 0;
 				FindSlot(Selector()(newSlot.data), hash, index, psl);
-				newSlot.psl = static_cast<int16_t>(psl);
+				newSlot.psl = static_cast<int32_t>(psl);
 			}
 
 			PlaceSlot(m_slotList, newSlot, index);
