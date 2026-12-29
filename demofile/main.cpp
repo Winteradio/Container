@@ -837,6 +837,66 @@ TEST(HashMap, SameAsTheStandardMap)
 	EXPECT_EQ(count, expected.size());
 }
 
+struct CountedValue
+{
+	inline static int s_aliveCount = 0;
+
+	int value;
+
+	// No default constructor, the empty slots must not create the value
+	explicit CountedValue(const int value) : value(value) { s_aliveCount++; }
+	CountedValue(const CountedValue& other) : value(other.value) { s_aliveCount++; }
+	CountedValue(CountedValue&& other) noexcept : value(other.value) { s_aliveCount++; }
+	~CountedValue() { s_aliveCount--; }
+
+	CountedValue& operator=(const CountedValue& other) = default;
+};
+
+TEST(HashMap, OnlyTheElementsAreAlive)
+{
+	CountedValue::s_aliveCount = 0;
+	{
+		wtr::HashMap<std::string, CountedValue> map;
+		map.Reserve(100);
+		EXPECT_EQ(CountedValue::s_aliveCount, 0);
+
+		for (int i = 0; i < 200; ++i)
+		{
+			map.Emplace(std::to_string(i), CountedValue(i));
+		}
+		EXPECT_EQ(CountedValue::s_aliveCount, 200);
+
+		EXPECT_FALSE(map.Emplace("7", CountedValue(0)).second);
+		EXPECT_EQ(CountedValue::s_aliveCount, 200);
+
+		for (int i = 0; i < 50; ++i)
+		{
+			map.Erase(std::to_string(i));
+		}
+		EXPECT_EQ(CountedValue::s_aliveCount, 150);
+
+		wtr::HashMap<std::string, CountedValue> copied = map;
+		EXPECT_EQ(CountedValue::s_aliveCount, 300);
+
+		wtr::HashMap<std::string, CountedValue> moved = std::move(copied);
+		EXPECT_EQ(CountedValue::s_aliveCount, 300);
+		EXPECT_EQ(moved.At("199").value, 199);
+
+		moved = map;
+		EXPECT_EQ(CountedValue::s_aliveCount, 300);
+
+		moved.Erase(moved.Begin(), moved.End());
+		EXPECT_EQ(CountedValue::s_aliveCount, 150);
+
+		map.Clear();
+		EXPECT_EQ(CountedValue::s_aliveCount, 0);
+
+		map.Emplace("again", CountedValue(1));
+		EXPECT_EQ(CountedValue::s_aliveCount, 1);
+	}
+	EXPECT_EQ(CountedValue::s_aliveCount, 0);
+}
+
 TEST(Arena, BasicAllocateAndDeallocate)
 {
 	wtr::Arena arena;

@@ -40,26 +40,29 @@ namespace wtr
 	class HashTable
 	{
 	public:
+		// The data exists only while the psl is not -1, an empty slot does not construct it
 		struct Slot
 		{
-			Data data;
+			union
+			{
+				Data data;
+			};
 			int32_t psl;
 
 			Slot()
-				: data{}
-				, psl(-1)
+				: psl(-1)
 			{}
 
 			Slot(const Slot& other)
-				: data(other.data)
-				, psl(other.psl)
-			{}
+				: psl(-1)
+			{
+				Construct(other);
+			}
 
 			Slot(Slot&& other) noexcept
-				: data(std::move(other.data))
-				, psl(other.psl)
+				: psl(-1)
 			{
-				other.psl = -1;
+				Construct(std::move(other));
 			}
 
 			template<typename... Args>
@@ -68,37 +71,74 @@ namespace wtr
 				, psl(psl)
 			{}
 
+			~Slot()
+			{
+				if constexpr (!std::is_trivially_destructible_v<Data>)
+				{
+					Clear();
+				}
+			}
+
 			Slot& operator=(const Slot& other)
 			{
 				if (this != &other)
 				{
-					data = other.data;
-					psl = other.psl;
+					Clear();
+					Construct(other);
 				}
 
 				return *this;
 			}
+
 			Slot& operator=(Slot&& other) noexcept
 			{
 				if (this != &other)
 				{
-					data = std::move(other.data);
-					psl = other.psl;
-
-					other.psl = -1;
+					Clear();
+					Construct(std::move(other));
 				}
 
 				return *this;
 			}
-			
+
 			bool operator==(const Slot& other) const
 			{
-				return data == other.data && psl == other.psl;
+				return psl == other.psl && (psl == -1 || data == other.data);
 			}
 
 			bool operator!=(const Slot& other) const
 			{
 				return !(*this == other);
+			}
+
+			void Clear()
+			{
+				if (psl != -1)
+				{
+					data.~Data();
+					psl = -1;
+				}
+			}
+
+		private :
+			void Construct(const Slot& other)
+			{
+				if (other.psl != -1)
+				{
+					new (&data) Data(other.data);
+					psl = other.psl;
+				}
+			}
+
+			void Construct(Slot&& other)
+			{
+				if (other.psl != -1)
+				{
+					new (&data) Data(std::move(other.data));
+					psl = other.psl;
+
+					other.Clear();
+				}
 			}
 		};
 
@@ -430,11 +470,7 @@ namespace wtr
 
 			for (auto& slot : m_slotList)
 			{
-				if (slot.psl != -1)
-				{
-					slot.data = Data{};
-					slot.psl = -1;
-				}
+				slot.Clear();
 			}
 
 			m_count = 0;
@@ -522,9 +558,7 @@ namespace wtr
 				auto& oldSlot = m_slotList[index];
 				if (oldSlot.psl != -1)
 				{
-					// Release what the erased slot holds, it is not overwritten until a later insert
-					oldSlot.data = Data{};
-					oldSlot.psl = -1;
+					oldSlot.Clear();
 					m_count--;
 				}
 			}
@@ -728,9 +762,7 @@ namespace wtr
 				nextIndex = (nextIndex + 1) & mask;
 			}
 
-			// Release what the last slot holds, it is not overwritten until a later insert
-			m_slotList[index].data = Data{};
-			m_slotList[index].psl = -1;
+			m_slotList[index].Clear();
 			m_count--;
 
 			Iterator next(*this, erasedIndex);
