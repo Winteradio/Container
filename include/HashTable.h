@@ -32,6 +32,19 @@ namespace wtr
 		}
 	};
 
+	template<bool StoreHash>
+	struct SlotState
+	{
+		int32_t psl = -1;
+	};
+
+	template<>
+	struct SlotState<true>
+	{
+		int32_t psl = -1;
+		uint32_t hash = 0;
+	};
+
 	template<typename Key, typename Data = Key,
 		typename Hasher = DefaultHasher<Key>,
 		typename Comparer = DefaultComparer<Key>, 
@@ -40,36 +53,40 @@ namespace wtr
 	class HashTable
 	{
 	public:
+		// Store the lower 32 bits of the hash only when they fit in the padding of the slot
+		static constexpr bool STORE_HASH = alignof(Data) >= sizeof(SlotState<true>) && !std::is_scalar_v<Key>;
+
 		// The data exists only while the psl is not -1, an empty slot does not construct it
-		struct Slot
+		struct Slot : SlotState<STORE_HASH>
 		{
+			using State = SlotState<STORE_HASH>;
+			using State::psl;
+
 			union
 			{
 				Data data;
 			};
-			int32_t psl;
 
 			Slot()
-				: psl(-1)
 			{}
 
 			Slot(const Slot& other)
-				: psl(-1)
+				: State()
 			{
 				Construct(other);
 			}
 
 			Slot(Slot&& other) noexcept
-				: psl(-1)
 			{
 				Construct(std::move(other));
 			}
 
 			template<typename... Args>
-			Slot(const int32_t psl, Args&&... args)
+			Slot(const int32_t newPsl, Args&&... args)
 				: data{ std::forward<Args>(args)... }
-				, psl(psl)
-			{}
+			{
+				psl = newPsl;
+			}
 
 			~Slot()
 			{
@@ -126,7 +143,7 @@ namespace wtr
 				if (other.psl != -1)
 				{
 					new (&data) Data(other.data);
-					psl = other.psl;
+					State::operator=(other);
 				}
 			}
 
@@ -135,7 +152,7 @@ namespace wtr
 				if (other.psl != -1)
 				{
 					new (&data) Data(std::move(other.data));
-					psl = other.psl;
+					State::operator=(other);
 
 					other.Clear();
 				}
@@ -454,7 +471,7 @@ namespace wtr
 				}
 
 				slot.psl = 0;
-				PlaceSlot(newSlotList, slot, Hasher()(Selector()(slot.data)) & (newSlotList.Size() - 1));
+				PlaceSlot(newSlotList, slot, FindHomeIndex(slot, newSlotList.Size() - 1));
 			}
 
 			m_slotList = std::move(newSlotList);
@@ -699,6 +716,11 @@ namespace wtr
 				newSlot.psl = static_cast<int32_t>(psl);
 			}
 
+			if constexpr (STORE_HASH)
+			{
+				newSlot.hash = static_cast<uint32_t>(hash);
+			}
+
 			PlaceSlot(m_slotList, newSlot, index);
 			m_count++;
 
@@ -716,6 +738,19 @@ namespace wtr
 			size_t index = 0;
 			size_t psl = 0;
 			return FindSlot(key, Hasher()(key), index, psl) ? index : MaxSize();
+		}
+
+		static size_t FindHomeIndex(const Slot& slot, const size_t mask)
+		{
+			if constexpr (STORE_HASH)
+			{
+				if (mask <= UINT32_MAX)
+				{
+					return slot.hash & mask;
+				}
+			}
+
+			return Hasher()(Selector()(slot.data)) & mask;
 		}
 
 		static size_t FindCapacity(const size_t slotCount, const size_t dataCount)

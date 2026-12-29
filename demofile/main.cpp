@@ -897,6 +897,37 @@ TEST(HashMap, OnlyTheElementsAreAlive)
 	EXPECT_EQ(CountedValue::s_aliveCount, 0);
 }
 
+TEST(HashMap, RehashUsesTheStoredHash)
+{
+	static int s_hashCount = 0;
+	s_hashCount = 0;
+
+	struct CountedHasher
+	{
+		size_t operator()(const std::string& key) const
+		{
+			s_hashCount++;
+			return std::hash<std::string>()(key);
+		}
+	};
+
+	wtr::HashMap<std::string, size_t, CountedHasher> map;
+	for (int i = 0; i < 1000; ++i)
+	{
+		map.Emplace(std::to_string(i), static_cast<size_t>(i));
+	}
+
+	EXPECT_EQ(s_hashCount, 1000);
+	for (int i = 0; i < 1000; ++i)
+	{
+		ASSERT_TRUE(map.Contains(std::to_string(i))) << "Key : " << i;
+	}
+
+	// The slot of the small key does not grow
+	EXPECT_EQ(sizeof(wtr::HashMap<int, int>::Slot), 12u);
+	EXPECT_EQ(sizeof(wtr::HashMap<uint64_t, uint64_t>::Slot), 24u);
+}
+
 TEST(Arena, BasicAllocateAndDeallocate)
 {
 	wtr::Arena arena;
