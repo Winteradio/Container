@@ -59,9 +59,10 @@ Container is header-only (`INTERFACE` target `ContainerProject`). The demo build
 
 ## Limits
 
-- `TLSFArena` rounds requests up to 256-byte units and ignores the `alignSize` argument on `Allocate`.
+- `TLSFArena::Allocate` with an `alignSize` can occasionally return `NULL_INDEX` even though a fitting block exists, because it does not search every free block.
 - References and iterators into `HashMap` can become invalid after any insertion or deletion, because entries move between slots.
-- `LinearArena` has no `Deallocate`, so it cannot be passed as a container allocator.
+- `LinearArena::Deallocate` does nothing. The memory is released all at once by `Reset`.
+- `Arena` and `LinearArena` return `nullptr` for an alignment of 0 or above the default `operator new` alignment (16 bytes on MSVC x64).
 
 ## Related
 

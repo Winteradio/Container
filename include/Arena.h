@@ -5,6 +5,13 @@
 #include <cstdint>
 #include <new>
 
+// The alignment which operator new guarantees (MSVC : 16, max_align_t is 8)
+#ifdef __STDCPP_DEFAULT_NEW_ALIGNMENT__
+#define WTR_ARENA_MAX_ALIGN __STDCPP_DEFAULT_NEW_ALIGNMENT__
+#else
+#define WTR_ARENA_MAX_ALIGN alignof(std::max_align_t)
+#endif
+
 namespace wtr
 {
 	class Arena
@@ -80,8 +87,16 @@ namespace wtr
 				return Allocate(sizeof(T), alignof(T));
 			}
 
-			void* Allocate(const size_t memorySize, const size_t alignSize = alignof(std::max_align_t))
+			// The alignment over the new alignment is not supported by operator new, it returns nullptr
+			void* Allocate(const size_t memorySize, const size_t alignSizeInput = WTR_ARENA_MAX_ALIGN)
 			{
+				if (alignSizeInput == 0 || alignSizeInput > WTR_ARENA_MAX_ALIGN)
+				{
+					return nullptr;
+				}
+
+				// The page header after the memory must be aligned too
+				const size_t alignSize = (alignSizeInput > alignof(Page)) ? alignSizeInput : alignof(Page);
 				const size_t paddingSize = (alignSize - (memorySize % alignSize)) % alignSize;
 				const size_t offsetSize = memorySize + paddingSize;
 				const size_t totalSize = offsetSize + sizeof(Page);

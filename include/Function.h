@@ -36,6 +36,15 @@ namespace wtr
 			static_assert(alignof(Callable) <= alignof(std::max_align_t), "The callable is over aligned");
 			static_assert(std::is_nothrow_move_constructible<Callable>::value, "The callable must be nothrow move constructible");
 
+			// A null function pointer is an empty Function, not a callable
+			if constexpr (std::is_pointer<Callable>::value)
+			{
+				if (nullptr == func)
+				{
+					return;
+				}
+			}
+
 			new (&m_storage) Callable(std::forward<Func>(func));
 			m_invoke = &Invoke<Callable>;
 			m_manage = &Manage<Callable>;

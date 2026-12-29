@@ -330,7 +330,22 @@ namespace wtr
 
 		bool operator==(const HashTable& other) const
 		{
-			return m_slotList == other.m_slotList && m_count == other.m_count;
+			if (m_count != other.m_count)
+			{
+				return false;
+			}
+
+			// The slots of the same elements can differ by the capacity and the insertion order
+			for (const auto& data : *this)
+			{
+				const auto itr = other.Find(Selector()(data));
+				if (itr == other.End() || !(*itr == data))
+				{
+					return false;
+				}
+			}
+
+			return true;
 		}
 
 		bool operator!=(const HashTable& other) const

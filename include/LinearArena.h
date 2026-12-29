@@ -5,6 +5,15 @@
 #include <cstdint>
 #include <new>
 
+// The alignment which operator new guarantees (MSVC : 16, max_align_t is 8)
+#ifndef WTR_ARENA_MAX_ALIGN
+#ifdef __STDCPP_DEFAULT_NEW_ALIGNMENT__
+#define WTR_ARENA_MAX_ALIGN __STDCPP_DEFAULT_NEW_ALIGNMENT__
+#else
+#define WTR_ARENA_MAX_ALIGN alignof(std::max_align_t)
+#endif
+#endif
+
 #define MAX(x, y) (x >= y) ? x : y;
 #define MIN(x, y) (x <= y) ? x : y;
 
@@ -105,8 +114,14 @@ namespace wtr
 			return Allocate(objectSize, alignSize);
 		}
 
-		void* Allocate(const size_t objectSize, const size_t alignSize = alignof(std::max_align_t))
+		// The alignment over the new alignment is not supported by operator new, it returns nullptr
+		void* Allocate(const size_t objectSize, const size_t alignSize = WTR_ARENA_MAX_ALIGN)
 		{
+			if (alignSize == 0 || alignSize > WTR_ARENA_MAX_ALIGN)
+			{
+				return nullptr;
+			}
+
 			Page* fitPage = GetPage(objectSize, alignSize);
 			if (fitPage == &m_end)
 			{

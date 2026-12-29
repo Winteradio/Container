@@ -95,6 +95,10 @@ namespace wtr
 		{
 			m_totalSize = GetNeededSize(totalSize);
 			m_remainedSize = m_totalSize;
+			if (m_totalSize == 0)
+			{
+				return;
+			}
 
 			Block block;
 			block.free = true;
@@ -115,7 +119,7 @@ namespace wtr
 		Allocation Allocate(const size_t size, const size_t alignSize = 0)
 		{
 			Allocation allocation;
-			if (size == 0)
+			if (size == 0 || size > m_totalSize || alignSize > m_totalSize)
 			{
 				return allocation;
 			}
