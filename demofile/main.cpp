@@ -837,6 +837,187 @@ TEST(HashMap, SameAsTheStandardMap)
 	EXPECT_EQ(count, expected.size());
 }
 
+struct CountedValue
+{
+	inline static int s_aliveCount = 0;
+
+	int value;
+
+	// No default constructor, the empty slots must not create the value
+	explicit CountedValue(const int value) : value(value) { s_aliveCount++; }
+	CountedValue(const CountedValue& other) : value(other.value) { s_aliveCount++; }
+	CountedValue(CountedValue&& other) noexcept : value(other.value) { s_aliveCount++; }
+	~CountedValue() { s_aliveCount--; }
+
+	CountedValue& operator=(const CountedValue& other) = default;
+};
+
+TEST(HashMap, OnlyTheElementsAreAlive)
+{
+	CountedValue::s_aliveCount = 0;
+	{
+		wtr::HashMap<std::string, CountedValue> map;
+		map.Reserve(100);
+		EXPECT_EQ(CountedValue::s_aliveCount, 0);
+
+		for (int i = 0; i < 200; ++i)
+		{
+			map.Emplace(std::to_string(i), CountedValue(i));
+		}
+		EXPECT_EQ(CountedValue::s_aliveCount, 200);
+
+		EXPECT_FALSE(map.Emplace("7", CountedValue(0)).second);
+		EXPECT_EQ(CountedValue::s_aliveCount, 200);
+
+		for (int i = 0; i < 50; ++i)
+		{
+			map.Erase(std::to_string(i));
+		}
+		EXPECT_EQ(CountedValue::s_aliveCount, 150);
+
+		wtr::HashMap<std::string, CountedValue> copied = map;
+		EXPECT_EQ(CountedValue::s_aliveCount, 300);
+
+		wtr::HashMap<std::string, CountedValue> moved = std::move(copied);
+		EXPECT_EQ(CountedValue::s_aliveCount, 300);
+		EXPECT_EQ(moved.At("199").value, 199);
+
+		moved = map;
+		EXPECT_EQ(CountedValue::s_aliveCount, 300);
+
+		moved.Erase(moved.Begin(), moved.End());
+		EXPECT_EQ(CountedValue::s_aliveCount, 150);
+
+		map.Clear();
+		EXPECT_EQ(CountedValue::s_aliveCount, 0);
+
+		map.Emplace("again", CountedValue(1));
+		EXPECT_EQ(CountedValue::s_aliveCount, 1);
+	}
+	EXPECT_EQ(CountedValue::s_aliveCount, 0);
+}
+
+TEST(HashMap, RehashUsesTheStoredHash)
+{
+	static int s_hashCount = 0;
+	s_hashCount = 0;
+
+	struct CountedHasher
+	{
+		size_t operator()(const std::string& key) const
+		{
+			s_hashCount++;
+			return std::hash<std::string>()(key);
+		}
+	};
+
+	wtr::HashMap<std::string, size_t, CountedHasher> map;
+	for (int i = 0; i < 1000; ++i)
+	{
+		map.Emplace(std::to_string(i), static_cast<size_t>(i));
+	}
+
+	EXPECT_EQ(s_hashCount, 1000);
+	for (int i = 0; i < 1000; ++i)
+	{
+		ASSERT_TRUE(map.Contains(std::to_string(i))) << "Key : " << i;
+	}
+
+	// The slot of the small key does not grow
+	EXPECT_EQ(sizeof(wtr::HashMap<int, int>::Slot), 12u);
+	EXPECT_EQ(sizeof(wtr::HashMap<uint64_t, uint64_t>::Slot), 24u);
+}
+
+struct TreeNode
+{
+	int value = 0;
+	wtr::HashMap<std::string, TreeNode> children;
+};
+
+TEST(HashMap, ValueOfTheIncompleteType)
+{
+	TreeNode root;
+	root.children["a"].children["b"].value = 3;
+
+	const TreeNode copied = root;
+	EXPECT_EQ(copied.children.At("a").children.At("b").value, 3);
+}
+
+TEST(HashSet, ElementWithItsOwnOperatorNew)
+{
+	struct Element
+	{
+		int value;
+
+		static void* operator new(const size_t size) { return ::operator new(size); }
+		static void operator delete(void* pointer) { ::operator delete(pointer); }
+
+		bool operator==(const Element& other) const { return value == other.value; }
+	};
+
+	struct ElementHasher
+	{
+		size_t operator()(const Element& element) const { return std::hash<int>()(element.value); }
+	};
+
+	wtr::HashSet<Element, ElementHasher> set;
+	for (int i = 0; i < 100; ++i)
+	{
+		set.Insert(Element{ i });
+	}
+
+	EXPECT_EQ(set.Size(), 100u);
+	EXPECT_TRUE(set.Contains(Element{ 99 }));
+
+	// The hash does not fit in the padding, so the slot does not grow
+	EXPECT_EQ(sizeof(wtr::HashSet<Element, ElementHasher>::Slot), 8u);
+}
+
+TEST(HashMap, ReverseIterator)
+{
+	wtr::HashMap<int, int> map;
+	EXPECT_TRUE(map.rBegin() == map.rEnd());
+
+	map[1] = 10;
+	EXPECT_EQ(map.rBegin()->first, 1);
+	EXPECT_TRUE(++map.rBegin() == map.rEnd());
+
+	for (int i = 0; i < 100; i += 3)
+	{
+		map[i] = i;
+	}
+
+	std::vector<int> forward;
+	for (const auto& [key, value] : map)
+	{
+		forward.push_back(key);
+	}
+
+	const auto& constMap = map;
+	std::vector<int> reverse;
+	for (auto itr = constMap.rBegin(); itr != constMap.rEnd(); ++itr)
+	{
+		reverse.push_back(itr->first);
+	}
+	EXPECT_EQ(reverse, std::vector<int>(forward.rbegin(), forward.rend()));
+
+	std::vector<int> forwardByReverse;
+	for (auto itr = map.rEnd(); itr != map.rBegin();)
+	{
+		--itr;
+		forwardByReverse.push_back(itr->first);
+	}
+	EXPECT_EQ(forwardByReverse, forward);
+
+	std::vector<int> reverseByForward;
+	for (auto itr = map.End(); itr != map.Begin();)
+	{
+		--itr;
+		reverseByForward.push_back(itr->first);
+	}
+	EXPECT_EQ(reverseByForward, reverse);
+}
+
 TEST(Arena, BasicAllocateAndDeallocate)
 {
 	wtr::Arena arena;

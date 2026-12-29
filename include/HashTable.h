@@ -32,6 +32,23 @@ namespace wtr
 		}
 	};
 
+	template<bool StoreHash>
+	struct SlotState
+	{
+		static constexpr bool STORE_HASH = false;
+
+		int32_t psl = -1;
+	};
+
+	template<>
+	struct SlotState<true>
+	{
+		static constexpr bool STORE_HASH = true;
+
+		int32_t psl = -1;
+		uint32_t hash = 0;
+	};
+
 	template<typename Key, typename Data = Key,
 		typename Hasher = DefaultHasher<Key>,
 		typename Comparer = DefaultComparer<Key>, 
@@ -40,65 +57,107 @@ namespace wtr
 	class HashTable
 	{
 	public:
-		struct Slot
+		// The data exists only while the psl is not -1, an empty slot does not construct it
+		// It stores the lower 32 bits of the hash only when they fit in the padding
+		struct Slot : SlotState<alignof(Data) >= sizeof(SlotState<true>) && !std::is_scalar_v<Key>>
 		{
-			Data data;
-			int32_t psl;
+			using State = typename Slot::SlotState;
+			using State::psl;
+
+			union
+			{
+				Data data;
+			};
 
 			Slot()
-				: data{}
-				, psl(-1)
 			{}
 
 			Slot(const Slot& other)
-				: data(other.data)
-				, psl(other.psl)
-			{}
+				: State()
+			{
+				Construct(other);
+			}
 
 			Slot(Slot&& other) noexcept
-				: data(std::move(other.data))
-				, psl(other.psl)
 			{
-				other.psl = -1;
+				Construct(std::move(other));
 			}
 
 			template<typename... Args>
-			Slot(const int32_t psl, Args&&... args)
+			Slot(const int32_t newPsl, Args&&... args)
 				: data{ std::forward<Args>(args)... }
-				, psl(psl)
-			{}
+			{
+				psl = newPsl;
+			}
+
+			~Slot()
+			{
+				if constexpr (!std::is_trivially_destructible_v<Data>)
+				{
+					Clear();
+				}
+			}
 
 			Slot& operator=(const Slot& other)
 			{
 				if (this != &other)
 				{
-					data = other.data;
-					psl = other.psl;
+					Clear();
+					Construct(other);
 				}
 
 				return *this;
 			}
+
 			Slot& operator=(Slot&& other) noexcept
 			{
 				if (this != &other)
 				{
-					data = std::move(other.data);
-					psl = other.psl;
-
-					other.psl = -1;
+					Clear();
+					Construct(std::move(other));
 				}
 
 				return *this;
 			}
-			
+
 			bool operator==(const Slot& other) const
 			{
-				return data == other.data && psl == other.psl;
+				return psl == other.psl && (psl == -1 || data == other.data);
 			}
 
 			bool operator!=(const Slot& other) const
 			{
 				return !(*this == other);
+			}
+
+			void Clear()
+			{
+				if (psl != -1)
+				{
+					data.~Data();
+					psl = -1;
+				}
+			}
+
+		private :
+			void Construct(const Slot& other)
+			{
+				if (other.psl != -1)
+				{
+					::new (&data) Data(other.data);
+					State::operator=(other);
+				}
+			}
+
+			void Construct(Slot&& other)
+			{
+				if (other.psl != -1)
+				{
+					::new (&data) Data(std::move(other.data));
+					State::operator=(other);
+
+					other.Clear();
+				}
 			}
 		};
 
@@ -158,11 +217,14 @@ namespace wtr
 
 				if constexpr (Reverse)
 				{
-					m_index = FindUpperIndex(m_index + 1);
+					m_index = FindUpperIndex(m_index) + 1;
 				}
 				else
 				{
-					m_index = FindLowerIndex(m_index - 1);
+					const size_t lowerIndex = FindLowerIndex(m_index);
+					assert(lowerIndex > 0 && "Invalid the hash table's iterator's prefix decrement");
+
+					m_index = lowerIndex - 1;
 				}
 
 				return *this;
@@ -249,22 +311,12 @@ namespace wtr
 				return index;
 			}
 
+			// Return the index after the closest element below the start index, or 0 if there is none
 			size_t FindLowerIndex(const size_t startIndex) const
 			{
-				const size_t endIndex = m_table->MaxSize();
 				size_t index = startIndex;
-				while (true)
+				while (index != 0 && m_table->m_slotList[index - 1].psl == -1)
 				{
-					if (index == 0)
-					{
-						break;
-					}
-
-					if (index != endIndex && m_table->m_slotList[index].psl != -1)
-					{
-						break;
-					}
-
 					index--;
 				}
 
@@ -414,7 +466,7 @@ namespace wtr
 				}
 
 				slot.psl = 0;
-				PlaceSlot(newSlotList, slot, Hasher()(Selector()(slot.data)) & (newSlotList.Size() - 1));
+				PlaceSlot(newSlotList, slot, FindHomeIndex(slot, newSlotList.Size() - 1));
 			}
 
 			m_slotList = std::move(newSlotList);
@@ -430,11 +482,7 @@ namespace wtr
 
 			for (auto& slot : m_slotList)
 			{
-				if (slot.psl != -1)
-				{
-					slot.data = Data{};
-					slot.psl = -1;
-				}
+				slot.Clear();
 			}
 
 			m_count = 0;
@@ -522,9 +570,7 @@ namespace wtr
 				auto& oldSlot = m_slotList[index];
 				if (oldSlot.psl != -1)
 				{
-					// Release what the erased slot holds, it is not overwritten until a later insert
-					oldSlot.data = Data{};
-					oldSlot.psl = -1;
+					oldSlot.Clear();
 					m_count--;
 				}
 			}
@@ -665,6 +711,11 @@ namespace wtr
 				newSlot.psl = static_cast<int32_t>(psl);
 			}
 
+			if constexpr (Slot::STORE_HASH)
+			{
+				newSlot.hash = static_cast<uint32_t>(hash);
+			}
+
 			PlaceSlot(m_slotList, newSlot, index);
 			m_count++;
 
@@ -682,6 +733,19 @@ namespace wtr
 			size_t index = 0;
 			size_t psl = 0;
 			return FindSlot(key, Hasher()(key), index, psl) ? index : MaxSize();
+		}
+
+		static size_t FindHomeIndex(const Slot& slot, const size_t mask)
+		{
+			if constexpr (Slot::STORE_HASH)
+			{
+				if (mask <= UINT32_MAX)
+				{
+					return slot.hash & mask;
+				}
+			}
+
+			return Hasher()(Selector()(slot.data)) & mask;
 		}
 
 		static size_t FindCapacity(const size_t slotCount, const size_t dataCount)
@@ -728,9 +792,7 @@ namespace wtr
 				nextIndex = (nextIndex + 1) & mask;
 			}
 
-			// Release what the last slot holds, it is not overwritten until a later insert
-			m_slotList[index].data = Data{};
-			m_slotList[index].psl = -1;
+			m_slotList[index].Clear();
 			m_count--;
 
 			Iterator next(*this, erasedIndex);
