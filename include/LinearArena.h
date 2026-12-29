@@ -100,16 +100,16 @@ namespace wtr
 
 	public:
 		template<typename T>
-		void* allocate()
+		void* Allocate()
 		{
 			const size_t objectSize = sizeof(T);
 			const size_t alignSize = alignof(T);
 
-			return allocate(objectSize, alignSize);
+			return Allocate(objectSize, alignSize);
 		}
 
 		// The alignment must be a power of two, otherwise it returns nullptr
-		void* allocate(const size_t objectSize, const size_t alignSize = WTR_ARENA_MAX_ALIGN)
+		void* Allocate(const size_t objectSize, const size_t alignSize = WTR_ARENA_MAX_ALIGN)
 		{
 			if (alignSize == 0 || (alignSize & (alignSize - 1)) != 0)
 			{
@@ -164,7 +164,7 @@ namespace wtr
 		}
 
 		// The memory is released all at once by Reset(), so nothing to do for one pointer
-		void deallocate(void* pointer)
+		void Deallocate(void* pointer)
 		{
 			(void)pointer;
 		}

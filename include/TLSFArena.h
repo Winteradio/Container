@@ -123,7 +123,7 @@ namespace wtr
 
 		// The size of the allocation is never smaller than the requested size
 		// If alignSize > 1, the offset is aligned by alignSize and the size is the multiple of alignSize
-		Allocation allocate(const size_t size, const size_t alignSize = 0)
+		Allocation Allocate(const size_t size, const size_t alignSize = 0)
 		{
 			Allocation allocation;
 			if (size == 0 || size > m_totalSize || alignSize > m_totalSize)
@@ -188,7 +188,7 @@ namespace wtr
 			return allocation;
 		}
 
-		void deallocate(const Allocation& allocation)
+		void Deallocate(const Allocation& allocation)
 		{
 			if (allocation.index >= m_blocks.Size())
 			{

@@ -84,13 +84,13 @@ namespace wtr
 
 		public :
 			template<typename T>
-			void* allocate()
+			void* Allocate()
 			{
-				return allocate(sizeof(T), alignof(T));
+				return Allocate(sizeof(T), alignof(T));
 			}
 
 			// The alignment must be a power of two, otherwise it returns nullptr
-			void* allocate(const size_t memorySize, const size_t alignSizeInput = WTR_ARENA_MAX_ALIGN)
+			void* Allocate(const size_t memorySize, const size_t alignSizeInput = WTR_ARENA_MAX_ALIGN)
 			{
 				if (alignSizeInput == 0 || (alignSizeInput & (alignSizeInput - 1)) != 0)
 				{
@@ -129,7 +129,7 @@ namespace wtr
 				return memory;
 			}
 
-			void deallocate(void* pointer)
+			void Deallocate(void* pointer)
 			{
 				if (nullptr == pointer)
 				{
