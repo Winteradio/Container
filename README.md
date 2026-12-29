@@ -73,14 +73,17 @@ int main()
 - The first configure downloads googletest
 
 ```sh
-git clone --recursive https://github.com/Winteradio/Container.git
+git clone https://github.com/Winteradio/Container.git
 cd Container
+git submodule update --init
 cmake -S . -B build
 cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
 Container is header-only, as the `INTERFACE` target `ContainerProject`.<br>
+Do not use `--recursive`. The build only uses the submodules at the top level.
+
 The tests are in `demofile` and build as `ContainerDemo`.
 
 | Option | Effect |
