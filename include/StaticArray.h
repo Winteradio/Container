@@ -131,8 +131,11 @@ namespace wtr
 	public	:
 		using ValueType = T;
 
-		StaticArray() = default;
-		StaticArray(const std::initializer_list<T>& initList)
+		constexpr StaticArray()
+			: m_data{}
+		{}
+		constexpr StaticArray(const std::initializer_list<T>& initList)
+			: m_data{}
 		{
 			assert(initList.size() <= Count && "The initializer list is over than max count");
 
@@ -153,10 +156,10 @@ namespace wtr
 			{
 				m_data[index] = m_data[lastIndex - 1];
 			}
-
 		}
 
-		StaticArray(const StaticArray& other)
+		constexpr StaticArray(const StaticArray& other)
+			: m_data{}
 		{
 			for (size_t index = 0; index < Count; index++)
 			{
@@ -164,7 +167,8 @@ namespace wtr
 			}
 		}
 
-		StaticArray(StaticArray&& other) noexcept
+		constexpr StaticArray(StaticArray&& other) noexcept
+			: m_data{}
 		{
 			for (size_t index = 0; index < Count; index++)
 			{
@@ -197,7 +201,7 @@ namespace wtr
 			return *this;
 		}
 
-		bool operator==(const StaticArray& other) const
+		constexpr bool operator==(const StaticArray& other) const
 		{
 			for (size_t index = 0; index < Count; index++)
 			{
@@ -210,19 +214,19 @@ namespace wtr
 			return true;
 		}
 
-		bool operator!=(const StaticArray& other) const
+		constexpr bool operator!=(const StaticArray& other) const
 		{
 			return !(*this == other);
 		}
 
-		T& operator[](const size_t index)
+		constexpr T& operator[](const size_t index)
 		{
 			assert(index < Count && "Index out of bounds");
 
 			return m_data[index];
 		}
 
-		const T& operator[](const size_t index) const
+		constexpr const T& operator[](const size_t index) const
 		{
 			assert(index < Count && "Index out of bounds");
 
@@ -230,24 +234,24 @@ namespace wtr
 		}
 
 	public :
-		T& Front()
+		constexpr T& Front()
 		{
 			return m_data[0];
 		}
 
-		T& Back()
+		constexpr T& Back()
 		{
 			assert(0 < Count && "The array is empty, failed to get the end data");
 
 			return m_data[Count - 1];
 		}
 
-		const T& Front() const
+		constexpr const T& Front() const
 		{
 			return m_data[0];
 		}
 
-		const T& Back() const
+		constexpr const T& Back() const
 		{
 			assert(0 < Count && "The array is empty, failed to get the end data");
 
@@ -255,26 +259,26 @@ namespace wtr
 		}
 
 	public :
-		T& At(const size_t index)
+		constexpr T& At(const size_t index)
 		{
 			assert(index < Count && "The index is over than array's max count");
 
 			return m_data[index];
 		}
 
-		const T& At(const size_t index) const
+		constexpr const T& At(const size_t index) const
 		{
 			assert(index < Count && "The index is over than array's max count");
 
 			return m_data[index];
 		}
 
-		T* Data()
+		constexpr T* Data()
 		{
 			return m_data;
 		}
 
-		const T* Data() const
+		constexpr const T* Data() const
 		{
 			return m_data;
 		}

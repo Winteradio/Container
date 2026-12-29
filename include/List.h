@@ -124,7 +124,7 @@ namespace wtr
 				return m_node != other.m_node;
 			}
 
-			T* operator->() const
+			std::conditional_t<Const, const T*, T*> operator->() const
 			{
 				assert(nullptr != m_node && "The list iterator's node is invalid");
 
@@ -132,7 +132,7 @@ namespace wtr
 				return &(node->item);
 			}
 
-			T& operator*() const
+			std::conditional_t<Const, const T&, T&> operator*() const
 			{
 				assert(nullptr != m_node && "The list iterator's node is invalid");
 

@@ -330,7 +330,22 @@ namespace wtr
 
 		bool operator==(const HashTable& other) const
 		{
-			return m_slotList == other.m_slotList && m_count == other.m_count;
+			if (m_count != other.m_count)
+			{
+				return false;
+			}
+
+			// The slots of the same elements can differ by the capacity and the insertion order
+			for (const auto& data : *this)
+			{
+				const auto itr = other.Find(Selector()(data));
+				if (itr == other.End() || !(*itr == data))
+				{
+					return false;
+				}
+			}
+
+			return true;
 		}
 
 		bool operator!=(const HashTable& other) const
@@ -401,9 +416,23 @@ namespace wtr
 			m_slotList = std::move(newSlotList);
 		}
 
+		// Keep the slot list, so that the capacity is reused without a new allocation
 		void Clear()
 		{
-			m_slotList.Clear();
+			if (0 == m_count)
+			{
+				return;
+			}
+
+			for (auto& slot : m_slotList)
+			{
+				if (slot.psl != -1)
+				{
+					slot.data = Data{};
+					slot.psl = -1;
+				}
+			}
+
 			m_count = 0;
 		}
 
@@ -515,6 +544,8 @@ namespace wtr
 				auto& oldSlot = m_slotList[index];
 				if (oldSlot.psl != -1)
 				{
+					// Release what the erased slot holds, it is not overwritten until a later insert
+					oldSlot.data = Data{};
 					oldSlot.psl = -1;
 					m_count--;
 				}
