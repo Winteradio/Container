@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "Variant.h"
 #include "List.h"
 #include "DynamicArray.h"
@@ -8,95 +10,29 @@
 #include "LinearArena.h"
 #include "TLSFArena.h"
 #include "BitRange.h"
+#include "Function.h"
 
 #include <Log/include/Log.h>
-#include <Log/include/LogPlatform.h>
 
+#include <memory>
 #include <vector>
 #include <string>
-#include <ostream>
 #include <algorithm>
 #include <type_traits>
 #include <cstring>
 #include <cstdint>
 
-// ---------------------------------------------------------------------------------------------
-// Minimal test harness - every suite prints the same layout and ends with a PASS/FAIL verdict.
-//
-//   ========== <Suite> Start ==========
-//   [<Suite>] [Test <id>] <name>
-//     [Step]  what the test does (optional)
-//     [Info]  values worth looking at (optional)
-//     [PASS]  <expression>
-//     [FAIL]  <expression>
-//   ========== <Suite> End : N passed, M failed ==========
-//   ...
-//   ========== Total : N passed, M failed ==========
-// ---------------------------------------------------------------------------------------------
-namespace Harness
+class LogEnvironment : public ::testing::Environment
 {
-	struct Counter
-	{
-		int passed = 0;
-		int failed = 0;
-	};
-
-	static Counter g_suite;
-	static Counter g_total;
-	static const char* g_suiteName = "";
-
-	static void BeginSuite(const char* name)
-	{
-		g_suite = Counter();
-		g_suiteName = name;
-
-		LOGINFO() << "========== " << name << " Start ==========";
-	}
-
-	static void BeginCase(const char* id, const char* name)
-	{
-		LOGINFO() << "[" << g_suiteName << "] [Test " << id << "] " << name;
-	}
-
-	static void Check(bool condition, const char* expression)
-	{
-		if (condition)
+	public :
+		void SetUp() override
 		{
-			++g_suite.passed;
-			LOGINFO() << "  [PASS] " << expression;
+			Log::Init(1024, Log::Enum::eMode_Print, Log::Enum::eLevel_Type);
 		}
-		else
-		{
-			++g_suite.failed;
-			LOGINFO() << "  [FAIL] " << expression;
-		}
-	}
+};
 
-	static void EndSuite()
-	{
-		g_total.passed += g_suite.passed;
-		g_total.failed += g_suite.failed;
+static ::testing::Environment* const s_logEnvironment = ::testing::AddGlobalTestEnvironment(new LogEnvironment);
 
-		LOGINFO() << "========== " << g_suiteName << " End : " << g_suite.passed << " passed, " << g_suite.failed << " failed ==========";
-	}
-
-	// Prints the grand total and returns the number of failed checks.
-	static int Summary()
-	{
-		LOGINFO() << "========== Total : " << g_total.passed << " passed, " << g_total.failed << " failed ==========";
-
-		return g_total.failed;
-	}
-}
-
-#define TEST_SUITE_BEGIN(name) Harness::BeginSuite(name)
-#define TEST_SUITE_END() Harness::EndSuite()
-#define TEST_CASE(id, name) Harness::BeginCase(id, name)
-#define TEST_STEP() LOGINFO() << "  [Step] "
-#define TEST_INFO() LOGINFO() << "  [Info] "
-#define TEST_EXPECT(condition) Harness::Check((condition), #condition)
-
-// Copies the elements of any iterable container into a std::vector so it can be compared with ==.
 template<typename Container>
 static auto ToVector(Container& container)
 {
@@ -109,10 +45,7 @@ static auto ToVector(Container& container)
 	return result;
 }
 
-// Shared lifecycle-tracking type used by List/DynamicArray/StaticArray tests -
-// logs every constructor/destructor/copy/move so the exact sequence of calls
-// a container makes internally is visible, and counts live instances so a leak or a
-// double destruction shows up as a FAIL instead of having to be spotted in the log.
+// Counts the live instances, so a leak or a double destruction fails the test.
 struct TrackedObject
 {
 	static inline int s_alive = 0;
@@ -154,1224 +87,1258 @@ struct TrackedObject
 	bool operator==(const TrackedObject& other) const { return m_id == other.m_id; }
 };
 
-void ListTest()
+TEST(List, BasicPushPopAndFrontBack)
 {
-	TEST_SUITE_BEGIN("List");
+	wtr::List<int> list;
+	list.PushBack(1);
+	list.PushBack(2);
+	list.PushFront(0);
+
+	EXPECT_EQ(list.Front(), 0);
+	EXPECT_EQ(list.Back(), 2);
+	EXPECT_EQ(list.Size(), 3u);
+
+	list.PopFront();
+	list.PopBack();
+
+	EXPECT_EQ(list.Size(), 1u);
+	EXPECT_EQ(list.Front(), 1);
+}
+
+TEST(List, InitializerListAndIteration)
+{
+	wtr::List<int> list = { 1, 2, 3, 4, 5 };
+
+	std::vector<int> forward;
+	for (const auto& value : list)
+	{
+		forward.push_back(value);
+	}
+
+	std::vector<int> reverse;
+	auto itr = list.rBegin();
+	while (itr != list.rEnd())
+	{
+		reverse.push_back(*itr);
+		++itr;
+	}
+
+	const std::vector<int> expectedForward = { 1, 2, 3, 4, 5 };
+	const std::vector<int> expectedReverse = { 5, 4, 3, 2, 1 };
+
+	EXPECT_EQ(forward, expectedForward);
+	EXPECT_EQ(reverse, expectedReverse);
+}
+
+TEST(List, InsertFindErase)
+{
+	wtr::List<int> list = { 10, 20, 30 };
+
+	auto itr = list.Begin();
+	++itr;
+
+	list.Insert(itr, 99);
+	const std::vector<int> afterInsert = { 10, 99, 20, 30 };
+	EXPECT_EQ(ToVector(list), afterInsert);
+
+	itr = list.Find(20);
+	list.Erase(itr);
+
+	const std::vector<int> afterErase = { 10, 99, 30 };
+	EXPECT_EQ(ToVector(list), afterErase);
+	EXPECT_EQ(list.Size(), 3u);
+	EXPECT_TRUE(list.Find(20) == list.End());
+}
+
+TEST(List, RemoveByValue)
+{
+	wtr::List<int> list = { 1, 2, 1, 3, 1 };
+	list.Remove(1);
+
+	const std::vector<int> expected = { 2, 3 };
+	EXPECT_EQ(list.Size(), 2u);
+	EXPECT_EQ(ToVector(list), expected);
+}
+
+TEST(List, Splice)
+{
+	// 5a. Whole-list splice: every node of 'donor' moves to the end of 'target' in one call.
+	wtr::List<int> target = { 1, 2, 3 };
+	wtr::List<int> donor = { 4, 5, 6 };
+
+	target.Splice(target.End(), donor);
+	EXPECT_EQ(target.Size(), 6u);
+	EXPECT_EQ(donor.Size(), 0u);
+
+	// 5b. Single-element splice: only '100' moves from 'single' to the front of 'target'.
+	wtr::List<int> single = { 100, 200 };
+	auto singleItr = single.Begin();
+
+	target.Splice(target.Begin(), single, singleItr);
+	EXPECT_EQ(target.Size(), 7u);
+	EXPECT_EQ(single.Size(), 1u);
+	EXPECT_EQ(target.Front(), 100);
+
+	// 5c. Range splice: [rangeFirst, rangeLast) == just '7' moves into the middle of 'target'.
+	wtr::List<int> range = { 7, 8, 9, 10 };
+	auto rangeFirst = range.Begin();
+	auto rangeLast = range.Begin();
+	++rangeLast;
+
+	auto middle = target.Begin();
+	++middle;
+
+	target.Splice(middle, range, rangeFirst, rangeLast);
+	EXPECT_EQ(target.Size(), 8u);
+	EXPECT_EQ(range.Size(), 3u);
+}
+
+TEST(List, MoveConstructionAndAssignment)
+{
+	wtr::List<int> source = { 1, 2, 3 };
+
+	wtr::List<int> moved = std::move(source);
+	EXPECT_EQ(moved.Size(), 3u);
+	EXPECT_TRUE(source.Empty());
+
+	wtr::List<int> assigned;
+	assigned = std::move(moved);
+	EXPECT_EQ(assigned.Size(), 3u);
+	EXPECT_TRUE(moved.Empty());
+}
+
+// Note: List::Insert placement-constructs the Node's item directly from the forwarded
+// argument (Node's variadic constructor), so PushBack(TrackedObject(id)) only constructs once -
+// no default-construct-then-assign step, matching emplace-style construction.
+TEST(List, ObjectLifecycleViaInsertErase)
+{
+	const int aliveBefore = TrackedObject::s_alive;
 
 	{
-		TEST_CASE("1", "Basic Push/Pop & Front/Back");
+		wtr::List<TrackedObject> list;
 
-		wtr::List<int> list;
-		list.PushBack(1);
-		list.PushBack(2);
-		list.PushFront(0);
+		list.PushBack(TrackedObject(1));
 
-		TEST_INFO() << "Front : " << list.Front() << ", Back : " << list.Back() << ", Size : " << list.Size();
-		TEST_EXPECT(list.Front() == 0);
-		TEST_EXPECT(list.Back() == 2);
-		TEST_EXPECT(list.Size() == 3);
+		list.PushBack(TrackedObject(2));
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 2);
 
 		list.PopFront();
-		list.PopBack();
-
-		TEST_EXPECT(list.Size() == 1);
-		TEST_EXPECT(list.Front() == 1);
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
+		EXPECT_EQ(list.Front().m_id, 2);
 	}
 
-	{
-		TEST_CASE("2", "Initializer List & Forward/Reverse Iteration");
-
-		wtr::List<int> list = { 1, 2, 3, 4, 5 };
-
-		std::vector<int> forward;
-		for (const auto& value : list)
-		{
-			forward.push_back(value);
-		}
-
-		std::vector<int> reverse;
-		auto itr = list.rBegin();
-		while (itr != list.rEnd())
-		{
-			reverse.push_back(*itr);
-			++itr;
-		}
-
-		const std::vector<int> expectedForward = { 1, 2, 3, 4, 5 };
-		const std::vector<int> expectedReverse = { 5, 4, 3, 2, 1 };
-
-		TEST_EXPECT(forward == expectedForward);
-		TEST_EXPECT(reverse == expectedReverse);
-	}
-
-	{
-		TEST_CASE("3", "Insert / Find / Erase at Position");
-
-		wtr::List<int> list = { 10, 20, 30 };
-
-		auto itr = list.Begin();
-		++itr; // points to 20
-
-		list.Insert(itr, 99);
-		const std::vector<int> afterInsert = { 10, 99, 20, 30 };
-		TEST_EXPECT(ToVector(list) == afterInsert);
-
-		itr = list.Find(20);
-		list.Erase(itr);
-
-		const std::vector<int> afterErase = { 10, 99, 30 };
-		TEST_EXPECT(ToVector(list) == afterErase);
-		TEST_EXPECT(list.Size() == 3);
-		TEST_EXPECT(list.Find(20) == list.End());
-	}
-
-	{
-		TEST_CASE("4", "Remove by Value (removes every matching element, not just the first)");
-
-		wtr::List<int> list = { 1, 2, 1, 3, 1 };
-		list.Remove(1);
-
-		const std::vector<int> expected = { 2, 3 };
-		TEST_EXPECT(list.Size() == 2);
-		TEST_EXPECT(ToVector(list) == expected);
-	}
-
-	{
-		TEST_CASE("5", "Splice (whole list / single element / range)");
-
-		// 5a. Whole-list splice: every node of 'donor' moves to the end of 'target' in one call.
-		wtr::List<int> target = { 1, 2, 3 };
-		wtr::List<int> donor = { 4, 5, 6 };
-
-		target.Splice(target.End(), donor);
-		TEST_EXPECT(target.Size() == 6);
-		TEST_EXPECT(donor.Size() == 0);
-
-		// 5b. Single-element splice: only '100' moves from 'single' to the front of 'target'.
-		wtr::List<int> single = { 100, 200 };
-		auto singleItr = single.Begin(); // 100
-
-		target.Splice(target.Begin(), single, singleItr);
-		TEST_EXPECT(target.Size() == 7);
-		TEST_EXPECT(single.Size() == 1);
-		TEST_EXPECT(target.Front() == 100);
-
-		// 5c. Range splice: [rangeFirst, rangeLast) == just '7' moves into the middle of 'target'.
-		wtr::List<int> range = { 7, 8, 9, 10 };
-		auto rangeFirst = range.Begin();  // 7
-		auto rangeLast = range.Begin();
-		++rangeLast;                      // 8, so [rangeFirst, rangeLast) == { 7 }
-
-		auto middle = target.Begin();
-		++middle;
-
-		target.Splice(middle, range, rangeFirst, rangeLast);
-		TEST_EXPECT(target.Size() == 8);
-		TEST_EXPECT(range.Size() == 3);
-
-		for (const auto& value : target) { TEST_INFO() << "target Val : " << value; }
-	}
-
-	{
-		TEST_CASE("6", "Move Construction & Assignment (copy is intentionally deleted on List)");
-
-		wtr::List<int> source = { 1, 2, 3 };
-
-		wtr::List<int> moved = std::move(source);
-		TEST_INFO() << "Moved Size : " << moved.Size() << ", Source Size (After Move) : " << source.Size();
-		TEST_EXPECT(moved.Size() == 3);
-		TEST_EXPECT(source.Empty());
-
-		wtr::List<int> assigned;
-		assigned = std::move(moved);
-		TEST_INFO() << "Assigned Size : " << assigned.Size() << ", Moved Size (After Move) : " << moved.Size();
-		TEST_EXPECT(assigned.Size() == 3);
-		TEST_EXPECT(moved.Empty());
-	}
-
-	// Note: List::Insert placement-constructs the Node's item directly from the forwarded
-	// argument (Node's variadic constructor), so PushBack(TrackedObject(id)) only constructs once -
-	// no default-construct-then-assign step, matching emplace-style construction.
-	{
-		TEST_CASE("7", "Object Lifecycle via Insert/Erase");
-
-		const int aliveBefore = TrackedObject::s_alive;
-
-		{
-			wtr::List<TrackedObject> list;
-
-			TEST_STEP() << "PushBack(TrackedObject(1))";
-			list.PushBack(TrackedObject(1));
-
-			TEST_STEP() << "PushBack(TrackedObject(2))";
-			list.PushBack(TrackedObject(2));
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 2);
-
-			TEST_STEP() << "PopFront (TrackedObject(1) destroyed)";
-			list.PopFront();
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 1);
-			TEST_EXPECT(list.Front().m_id == 2);
-		} // TrackedObject(2) destroyed here via ~List -> Clear()
-
-		TEST_EXPECT(TrackedObject::s_alive == aliveBefore);
-	}
-
-	TEST_SUITE_END();
+	EXPECT_EQ(TrackedObject::s_alive, aliveBefore);
 }
 
-void StaticArrayTest()
+TEST(StaticArray, BasicAccessAndFill)
 {
-	TEST_SUITE_BEGIN("StaticArray");
+	wtr::StaticArray<int, 5> arr;
+	EXPECT_EQ(arr.Size(), 5u);
 
-	{
-		TEST_CASE("1", "Basic Access & Fill");
+	arr.Fill(10);
+	arr[0] = 99;
+	arr.Back() = 77;
 
-		wtr::StaticArray<int, 5> arr;
-		TEST_EXPECT(arr.Size() == 5);
-
-		arr.Fill(10);
-		arr[0] = 99;
-		arr.Back() = 77;
-
-		TEST_INFO() << "Index 0 : " << arr[0] << ", Front : " << arr.Front() << ", Back : " << arr.Back() << ", At(2) : " << arr.At(2);
-		TEST_EXPECT(arr[0] == 99);
-		TEST_EXPECT(arr.Front() == 99);
-		TEST_EXPECT(arr.Back() == 77);
-		TEST_EXPECT(arr.At(2) == 10);
-	}
-
-	// A short initializer list pads the remainder with the last given value.
-	{
-		TEST_CASE("2", "Initializer List & Iteration");
-
-		wtr::StaticArray<std::string, 3> arr = { "Apple", "Banana" };
-
-		const std::vector<std::string> expected = { "Apple", "Banana", "Banana" };
-		TEST_EXPECT(arr.Size() == 3);
-		TEST_EXPECT(ToVector(arr) == expected);
-	}
-
-	{
-		TEST_CASE("3", "Object Lifecycle via Assignment");
-
-		const int aliveBefore = TrackedObject::s_alive;
-
-		{
-			TEST_STEP() << "Create array with default constructors";
-			wtr::StaticArray<TrackedObject, 2> arr; // 2x Default Constructor
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 2);
-
-			TEST_STEP() << "Assign R-Value";
-			arr[0] = TrackedObject(10); // Constructor(10) -> Move Assign -> Destructor(10)
-			TEST_EXPECT(arr[0].m_id == 10);
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 2);
-
-			TEST_STEP() << "Assign L-Value";
-			TrackedObject obj(20);
-			arr[1] = obj; // Copy Assign
-			TEST_EXPECT(arr[1].m_id == 20);
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 3);
-		} // Locals destruct in reverse declaration order: obj(20) first, then arr's slots
-
-		TEST_EXPECT(TrackedObject::s_alive == aliveBefore);
-	}
-
-	// StaticArray move is element-wise, not a pointer swap.
-	{
-		TEST_CASE("4", "Copy & Move Semantics");
-
-		wtr::StaticArray<int, 3> original = { 1, 2, 3 };
-
-		wtr::StaticArray<int, 3> copyArr = original;
-		copyArr[0] = 999;
-		TEST_INFO() << "Copy[0] modified : " << copyArr[0] << ", Original[0] unaffected : " << original[0];
-		TEST_EXPECT(copyArr[0] == 999);
-		TEST_EXPECT(original[0] == 1);
-
-		wtr::StaticArray<int, 3> moveArr = std::move(original);
-		TEST_INFO() << "Move[0] : " << moveArr[0] << ", Original Size : " << original.Size();
-		TEST_EXPECT(moveArr[0] == 1);
-		TEST_EXPECT(original.Size() == 3); // StaticArray can't shrink
-	}
-
-	{
-		TEST_CASE("5", "Const Access");
-
-		const wtr::StaticArray<int, 3> constArr = { 100, 200, 300 };
-
-		TEST_EXPECT(constArr.Front() == 100);
-		TEST_EXPECT(constArr.Back() == 300);
-		TEST_EXPECT(constArr.At(1) == 200);
-
-		// constArr[0] = 500; // Expected compile error - const StaticArray is read-only
-	}
-
-	TEST_SUITE_END();
+	EXPECT_EQ(arr[0], 99);
+	EXPECT_EQ(arr.Front(), 99);
+	EXPECT_EQ(arr.Back(), 77);
+	EXPECT_EQ(arr.At(2), 10);
 }
 
-void DynamicArrayTest()
+// A short initializer list pads the remainder with the last given value.
+TEST(StaticArray, InitializerListAndIteration)
 {
-	TEST_SUITE_BEGIN("DynamicArray");
+	wtr::StaticArray<std::string, 3> arr = { "Apple", "Banana" };
 
-	{
-		TEST_CASE("1", "Basic PushBack & Access");
-
-		wtr::DynamicArray<int> arr;
-		arr.Reserve(4);
-		TEST_INFO() << "Initial Capacity : " << arr.Capacity();
-		TEST_EXPECT(arr.Capacity() >= 4);
-
-		arr.PushBack(10);
-		arr.PushBack(20);
-		arr.PushBack(30);
-
-		TEST_EXPECT(arr.Size() == 3);
-		TEST_EXPECT(arr.Front() == 10);
-		TEST_EXPECT(arr.Back() == 30);
-	}
-
-	{
-		TEST_CASE("2", "Initializer List & Iterator");
-
-		wtr::DynamicArray<std::string> arr = { "Apple", "Banana", "Cherry" };
-
-		const std::vector<std::string> expected = { "Apple", "Banana", "Cherry" };
-		TEST_EXPECT(ToVector(arr) == expected);
-	}
-
-	// PushBack(T&&) moves via EmplaceBack(std::move(data)), matching std::vector.
-	// EmplaceBack still wins for a fresh object: it constructs T directly in place from the
-	// given args, so there's no temporary to move from at all.
-	{
-		TEST_CASE("3", "Object Lifecycle - PushBack vs EmplaceBack");
-
-		const int aliveBefore = TrackedObject::s_alive;
-
-		{
-			wtr::DynamicArray<TrackedObject> arr;
-
-			TEST_STEP() << "PushBack R-Value (Move Constructor expected)";
-			arr.PushBack(TrackedObject(1));
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 1);
-
-			TEST_STEP() << "EmplaceBack (constructed directly in place, no copy/move)";
-			arr.EmplaceBack(2);
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 2);
-
-			TEST_STEP() << "PopBack (Destructor(2) expected)";
-			arr.PopBack();
-			TEST_EXPECT(TrackedObject::s_alive == aliveBefore + 1);
-			TEST_EXPECT(arr.Back().m_id == 1);
-		} // Destructor(1) expected here via ~DynamicArray -> Clear()
-
-		TEST_EXPECT(TrackedObject::s_alive == aliveBefore);
-	}
-
-	{
-		TEST_CASE("4", "Copy & Move Semantics");
-
-		wtr::DynamicArray<int> original = { 1, 2, 3 };
-
-		wtr::DynamicArray<int> copyArr = original;
-		TEST_EXPECT(copyArr.Size() == 3);
-		TEST_EXPECT(copyArr[0] == 1);
-
-		wtr::DynamicArray<int> assignArr;
-		assignArr = original;
-		TEST_EXPECT(assignArr.Size() == 3);
-
-		wtr::DynamicArray<int> moveArr = std::move(original);
-		TEST_INFO() << "Move Size : " << moveArr.Size() << ", Original Size (After Move) : " << original.Size();
-		TEST_EXPECT(moveArr.Size() == 3);
-		TEST_EXPECT(original.Size() == 0);
-	}
-
-	{
-		TEST_CASE("5", "Insert & Erase");
-
-		wtr::DynamicArray<int> arr = { 10, 20, 30, 40, 50 };
-
-		auto it = arr.begin();
-		++it; ++it; // points to 30
-
-		arr.Insert(it, 99);
-		const std::vector<int> afterInsert = { 10, 20, 99, 30, 40, 50 };
-		TEST_EXPECT(ToVector(arr) == afterInsert);
-
-		it = arr.begin();
-		++it; // points to 20
-
-		arr.Erase(it);
-		const std::vector<int> afterErase = { 10, 99, 30, 40, 50 };
-		TEST_EXPECT(ToVector(arr) == afterErase);
-	}
-
-	{
-		TEST_CASE("6", "Resize & Clear");
-
-		wtr::DynamicArray<int> arr = { 1, 2, 3 };
-
-		arr.Resize(5);
-		TEST_INFO() << "Resize(5), Size : " << arr.Size() << ", Capacity : " << arr.Capacity();
-		const std::vector<int> grown = { 1, 2, 3, 0, 0 };
-		TEST_EXPECT(ToVector(arr) == grown);
-
-		arr.Resize(2);
-		const std::vector<int> shrunk = { 1, 2 };
-		TEST_EXPECT(ToVector(arr) == shrunk);
-
-		arr.Clear();
-		TEST_EXPECT(arr.Size() == 0);
-		TEST_EXPECT(arr.Empty());
-	}
-
-	TEST_SUITE_END();
+	const std::vector<std::string> expected = { "Apple", "Banana", "Banana" };
+	EXPECT_EQ(arr.Size(), 3u);
+	EXPECT_EQ(ToVector(arr), expected);
 }
 
-void HashSetTest()
+TEST(StaticArray, ObjectLifecycleViaAssignment)
 {
-	TEST_SUITE_BEGIN("HashSet");
+	const int aliveBefore = TrackedObject::s_alive;
 
 	{
-		TEST_CASE("1", "Integer Set (Duplicate Check)");
+		wtr::StaticArray<TrackedObject, 2> arr;
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 2);
 
-		wtr::HashSet<int> set{ 3, 1, 2, 3, 4, 2, 2, 4 }; // dedup to {1,2,3,4}
+		arr[0] = TrackedObject(10);
+		EXPECT_EQ(arr[0].m_id, 10);
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 2);
 
-		set.Insert(10);
-		set.Insert(15);
-		auto result = set.Insert(10); // duplicate
-
-		TEST_EXPECT(!result.second);
-		TEST_EXPECT(set.Size() == 6);
-		TEST_EXPECT(set.Contains(1) && set.Contains(2) && set.Contains(3) && set.Contains(4));
-		TEST_EXPECT(set.Contains(10) && set.Contains(15));
-
-		for (const auto& val : set) { TEST_INFO() << "Val : " << val; }
+		TrackedObject obj(20);
+		arr[1] = obj;
+		EXPECT_EQ(arr[1].m_id, 20);
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 3);
 	}
 
-	{
-		TEST_CASE("2", "String Set & Erase");
-
-		wtr::HashSet<std::string> set;
-		set.Insert("Apple");
-		set.Insert("Banana");
-		set.Insert("Cherry");
-		TEST_EXPECT(set.Size() == 3);
-
-		set.Erase("Apple");
-		TEST_EXPECT(set.Size() == 2);
-
-		set.Erase("Ghost"); // non-existent key, must be a safe no-op
-		TEST_EXPECT(set.Size() == 2);
-
-		auto it = set.Begin();
-		while (it != set.End())
-		{
-			it = set.Erase(it);
-		}
-
-		TEST_EXPECT(set.Empty());
-	}
-
-	{
-		TEST_CASE("3", "Custom Struct Set (custom hasher)");
-
-		struct Vector2
-		{
-			int x, y;
-
-			Vector2() = default;
-			Vector2(int _x, int _y) : x(_x), y(_y) {}
-			bool operator==(const Vector2& other) const { return x == other.x && y == other.y; }
-		};
-
-		struct Vector2Hasher
-		{
-			size_t operator()(const Vector2& v) const
-			{
-				return std::hash<int>()(v.x) ^ (std::hash<int>()(v.y) << 1);
-			}
-		};
-
-		wtr::HashSet<Vector2, Vector2Hasher> vecSet;
-		vecSet.Emplace(1, 1);
-		vecSet.Emplace(2, 2);
-		vecSet.Emplace(1, 1); // duplicate, ignored
-		vecSet.Insert({ 3, 3 });
-
-		TEST_EXPECT(vecSet.Size() == 3);
-		for (const auto& v : vecSet) { TEST_INFO() << "Vector : " << v.x << " " << v.y; }
-	}
-
-	// Large insert count forces multiple rehashes.
-	{
-		TEST_CASE("4", "Rehash Stress Test");
-
-		wtr::HashSet<int> set;
-		const int count = 200;
-		for (int i = 0; i < count; ++i)
-		{
-			set.Insert(i);
-		}
-
-		bool allFound = true;
-		for (int i = 0; i < count; ++i)
-		{
-			if (!set.Contains(i))
-			{
-				allFound = false;
-				break;
-			}
-		}
-
-		TEST_EXPECT(set.Size() == static_cast<size_t>(count));
-		TEST_EXPECT(allFound);
-	}
-
-	TEST_SUITE_END();
+	EXPECT_EQ(TrackedObject::s_alive, aliveBefore);
 }
 
-void HashMapTest()
+// StaticArray move is element-wise, not a pointer swap.
+TEST(StaticArray, CopyAndMoveSemantics)
 {
-	TEST_SUITE_BEGIN("HashMap");
+	wtr::StaticArray<int, 3> original = { 1, 2, 3 };
 
-	{
-		TEST_CASE("1", "Int-String Map (Basic Ops)");
+	wtr::StaticArray<int, 3> copyArr = original;
+	copyArr[0] = 999;
+	EXPECT_EQ(copyArr[0], 999);
+	EXPECT_EQ(original[0], 1);
 
-		wtr::HashMap<int, std::string> map;
-		map[1] = "One";
-		map[2] = "Two";
-		map[10] = "Ten";
-		map.Emplace(5, "Five");
-		map[1] = "Uno"; // update existing key
-
-		TEST_EXPECT(map.Size() == 4);
-		TEST_EXPECT(map[1] == "Uno");
-		TEST_EXPECT(map[5] == "Five");
-
-		for (auto& pair : map) { TEST_INFO() << "Key: " << pair.first << ", Value: " << pair.second; }
-	}
-
-	{
-		TEST_CASE("2", "Const Map Access (At)");
-
-		wtr::HashMap<std::string, int> map;
-		map["HP"] = 100;
-		map["MP"] = 50;
-
-		const auto& constMap = map;
-		TEST_EXPECT(constMap.At("HP") == 100);
-		TEST_EXPECT(constMap.At("MP") == 50);
-	}
-
-	{
-		TEST_CASE("3", "TryEmplace (only inserts when the key is missing)");
-
-		wtr::HashMap<int, int> map;
-		map[1] = 100;
-
-		auto first = map.TryEmplace(1, 999);  // key exists -> ignored, returns (itr, false)
-		auto second = map.TryEmplace(2, 200); // key missing -> inserted, returns (itr, true)
-
-		TEST_EXPECT(!first.second);
-		TEST_EXPECT(map[1] == 100);
-		TEST_EXPECT(second.second);
-		TEST_EXPECT(map[2] == 200);
-	}
-
-	{
-		TEST_CASE("4", "Custom Struct Key/Value");
-
-		struct PlayerID
-		{
-			int uid;
-			int serverId;
-
-			PlayerID() = default;
-			PlayerID(int _uid, int _serverId) : uid(_uid), serverId(_serverId) {}
-			bool operator==(const PlayerID& other) const { return uid == other.uid && serverId == other.serverId; }
-		};
-
-		struct PlayerIDHasher
-		{
-			size_t operator()(const PlayerID& id) const
-			{
-				return std::hash<int>()(id.uid) ^ (std::hash<int>()(id.serverId) << 1);
-			}
-		};
-
-		wtr::HashMap<PlayerID, int, PlayerIDHasher> playerMap;
-
-		PlayerID p1 = { 1001, 1 };
-		PlayerID p2 = { 1002, 1 };
-
-		playerMap[p1] = 100;
-		playerMap[p2] = 200;
-		playerMap[p1] -= 10; // take damage, HP: 100 -> 90
-
-		TEST_EXPECT(playerMap[p1] == 90);
-
-		playerMap.Erase(p2);
-		TEST_EXPECT(playerMap.Find(p2) == playerMap.End());
-		TEST_EXPECT(playerMap.Find(p1) != playerMap.End());
-	}
-
-	{
-		TEST_CASE("5", "Rehash Stress Test");
-
-		wtr::HashMap<int, int> map;
-		const int count = 200;
-		for (int i = 0; i < count; ++i)
-		{
-			map[i] = i * 10;
-		}
-
-		bool allFound = true;
-		for (int i = 0; i < count; ++i)
-		{
-			if (map.Find(i) == map.End() || map[i] != i * 10)
-			{
-				allFound = false;
-				break;
-			}
-		}
-
-		TEST_EXPECT(map.Size() == static_cast<size_t>(count));
-		TEST_EXPECT(allFound);
-	}
-
-	TEST_SUITE_END();
+	wtr::StaticArray<int, 3> moveArr = std::move(original);
+	EXPECT_EQ(moveArr[0], 1);
+	EXPECT_EQ(original.Size(), 3u);
 }
 
-void ArenaTest()
+TEST(StaticArray, ConstAccess)
 {
-	TEST_SUITE_BEGIN("Arena");
+	const wtr::StaticArray<int, 3> constArr = { 100, 200, 300 };
 
-	// Each Allocate call is backed by its own operator new block.
-	{
-		TEST_CASE("1", "Basic Allocate & Deallocate");
+	EXPECT_EQ(constArr.Front(), 100);
+	EXPECT_EQ(constArr.Back(), 300);
+	EXPECT_EQ(constArr.At(1), 200);
 
-		wtr::Arena arena;
-
-		void* memory = arena.Allocate(sizeof(int));
-		TEST_EXPECT(nullptr != memory);
-
-		if (nullptr != memory)
-		{
-			int* value = new (memory) int(42);
-			TEST_EXPECT(*value == 42);
-
-			arena.Deallocate(memory);
-		}
-	}
-
-	// Arena has no shared buffer, so writing through one block must never disturb another,
-	// and freeing out of order (b, then a, then c) must not corrupt the page list.
-	{
-		TEST_CASE("2", "Multiple Independent Allocations");
-
-		wtr::Arena arena;
-
-		void* a = arena.Allocate(64);
-		void* b = arena.Allocate(128);
-		void* c = arena.Allocate(256);
-
-		TEST_EXPECT(a != b && b != c && a != c);
-
-		std::memset(a, 0xAA, 64);
-		std::memset(c, 0xCC, 256);
-
-		TEST_EXPECT(static_cast<unsigned char*>(a)[63] == 0xAA);
-		TEST_EXPECT(static_cast<unsigned char*>(c)[255] == 0xCC);
-
-		arena.Deallocate(b);
-		arena.Deallocate(a);
-		arena.Deallocate(c);
-	}
-
-	// alignSize here only controls where the internal Page header is placed right after the
-	// payload, not the returned pointer itself. 'memory' is always the raw base of the
-	// ::operator new block, so its alignment is whatever operator new's default guarantee is
-	// (__STDCPP_DEFAULT_NEW_ALIGNMENT__), regardless of what alignSize is passed in.
-	{
-		TEST_CASE("3", "Default operator new Alignment");
-
-		wtr::Arena arena;
-
-		void* memory = arena.Allocate(sizeof(double), alignof(double));
-		TEST_INFO() << "Requested align : " << alignof(double);
-		TEST_EXPECT((reinterpret_cast<uintptr_t>(memory) % alignof(double)) == 0);
-
-		arena.Deallocate(memory);
-	}
-
-	{
-		TEST_CASE("4", "Move Constructor Transfers Ownership");
-
-		wtr::Arena source;
-		void* memory = source.Allocate(32);
-		TEST_EXPECT(nullptr != memory);
-
-		wtr::Arena moved = std::move(source);
-
-		// The moved-from arena no longer owns any page, so only 'moved' may Deallocate it safely.
-		moved.Deallocate(memory);
-		TEST_EXPECT(true); // reaching this line means the Deallocate did not crash
-	}
-
-	TEST_SUITE_END();
 }
 
-void LinearArenaTest()
+TEST(DynamicArray, BasicPushBackAndAccess)
 {
-	TEST_SUITE_BEGIN("LinearArena");
+	wtr::DynamicArray<int> arr;
+	arr.Reserve(4);
+	EXPECT_GE(arr.Capacity(), 4u);
 
-	// Consecutive Allocate<T>() calls land in the same page at increasing addresses,
-	// since this is a pure bump pointer, not a free-list allocator.
-	{
-		TEST_CASE("1", "Basic Bump Allocation");
+	arr.PushBack(10);
+	arr.PushBack(20);
+	arr.PushBack(30);
 
-		wtr::LinearArena arena;
-
-		int* a = new (arena.Allocate<int>()) int(1);
-		int* b = new (arena.Allocate<int>()) int(2);
-		int* c = new (arena.Allocate<int>()) int(3);
-
-		TEST_INFO() << "A : " << *a << ", B : " << *b << ", C : " << *c;
-		TEST_EXPECT(*a == 1 && *b == 2 && *c == 3);
-		TEST_EXPECT(a < b && b < c);
-	}
-
-	// Mixed-size allocations must still land on aligned addresses.
-	{
-		TEST_CASE("2", "Alignment Within a Page");
-
-		wtr::LinearArena arena;
-
-		arena.Allocate(1, alignof(char)); // misalign the bump offset first
-		double* aligned = static_cast<double*>(arena.Allocate(sizeof(double), alignof(double)));
-
-		TEST_EXPECT((reinterpret_cast<uintptr_t>(aligned) % alignof(double)) == 0);
-	}
-
-	// Page::MIN_SIZE is 64KB.
-	{
-		TEST_CASE("3", "Oversized Allocation Forces a New Page");
-
-		wtr::LinearArena arena;
-
-		const size_t bigSize = 128 * 1024; // bigger than Page::MIN_SIZE
-		void* big = arena.Allocate(bigSize, alignof(std::max_align_t));
-
-		TEST_EXPECT(nullptr != big);
-
-		if (nullptr != big)
-		{
-			std::memset(big, 0xEE, bigSize);
-			TEST_EXPECT(static_cast<unsigned char*>(big)[bigSize - 1] == 0xEE);
-		}
-	}
-
-	// Once one page can no longer fit the next request, GetPage() falls through and a second
-	// page is created automatically.
-	{
-		TEST_CASE("4", "Multiple Pages Chain Together");
-
-		wtr::LinearArena arena;
-
-		const size_t blockSize = 20 * 1024; // 4 of these exceed one 64KB page
-		void* first = arena.Allocate(blockSize, alignof(std::max_align_t));
-		void* second = arena.Allocate(blockSize, alignof(std::max_align_t));
-		void* third = arena.Allocate(blockSize, alignof(std::max_align_t));
-		void* fourth = arena.Allocate(blockSize, alignof(std::max_align_t)); // spills into a new page
-
-		TEST_EXPECT(nullptr != first && nullptr != second && nullptr != third && nullptr != fourth);
-	}
-
-	// Reset() rewinds every page's bump offset back to 0 without releasing the underlying
-	// memory, so the next Allocate() reuses the same address as before. There is no per-object
-	// Deallocate() here - LinearArena only supports resetting the whole arena at once.
-	{
-		TEST_CASE("5", "Reset Reuses Page Memory");
-
-		wtr::LinearArena arena;
-
-		int* before = new (arena.Allocate<int>()) int(10);
-		void* beforeAddr = before;
-
-		arena.Reset();
-
-		int* after = new (arena.Allocate<int>()) int(20);
-		void* afterAddr = after;
-
-		TEST_EXPECT(beforeAddr == afterAddr);
-	}
-
-	TEST_SUITE_END();
+	EXPECT_EQ(arr.Size(), 3u);
+	EXPECT_EQ(arr.Front(), 10);
+	EXPECT_EQ(arr.Back(), 30);
 }
 
-void TLSFArenaTest()
+TEST(DynamicArray, InitializerListAndIterator)
 {
-	TEST_SUITE_BEGIN("TLSFArena");
+	wtr::DynamicArray<std::string> arr = { "Apple", "Banana", "Cherry" };
+
+	const std::vector<std::string> expected = { "Apple", "Banana", "Cherry" };
+	EXPECT_EQ(ToVector(arr), expected);
+}
+
+// PushBack(T&&) moves via EmplaceBack(std::move(data)), matching std::vector.
+// EmplaceBack still wins for a fresh object: it constructs T directly in place from the
+// given args, so there's no temporary to move from at all.
+TEST(DynamicArray, ObjectLifecyclePushBackVsEmplaceBack)
+{
+	const int aliveBefore = TrackedObject::s_alive;
 
 	{
-		TEST_CASE("1", "Init & Single Allocate");
+		wtr::DynamicArray<TrackedObject> arr;
 
-		wtr::TLSFArena arena;
-		arena.Init(1024 * 1024); // 1MB
+		arr.PushBack(TrackedObject(1));
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
 
-		auto alloc = arena.Allocate(1000);
+		arr.EmplaceBack(2);
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 2);
 
-		TEST_INFO() << "Offset : " << alloc.offset << ", Size : " << alloc.size << ", Index : " << alloc.index;
-		TEST_EXPECT(alloc.offset == 0);
-		TEST_EXPECT(alloc.size >= 1000);
+		arr.PopBack();
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
+		EXPECT_EQ(arr.Back().m_id, 1);
 	}
 
-	// Offsets should be contiguous, no overlap.
+	EXPECT_EQ(TrackedObject::s_alive, aliveBefore);
+}
+
+TEST(DynamicArray, CopyAndMoveSemantics)
+{
+	wtr::DynamicArray<int> original = { 1, 2, 3 };
+
+	wtr::DynamicArray<int> copyArr = original;
+	EXPECT_EQ(copyArr.Size(), 3u);
+	EXPECT_EQ(copyArr[0], 1);
+
+	wtr::DynamicArray<int> assignArr;
+	assignArr = original;
+	EXPECT_EQ(assignArr.Size(), 3u);
+
+	wtr::DynamicArray<int> moveArr = std::move(original);
+	EXPECT_EQ(moveArr.Size(), 3u);
+	EXPECT_EQ(original.Size(), 0u);
+}
+
+TEST(DynamicArray, InsertAndErase)
+{
+	wtr::DynamicArray<int> arr = { 10, 20, 30, 40, 50 };
+
+	auto it = arr.begin();
+	++it; ++it;
+
+	arr.Insert(it, 99);
+	const std::vector<int> afterInsert = { 10, 20, 99, 30, 40, 50 };
+	EXPECT_EQ(ToVector(arr), afterInsert);
+
+	it = arr.begin();
+	++it;
+
+	arr.Erase(it);
+	const std::vector<int> afterErase = { 10, 99, 30, 40, 50 };
+	EXPECT_EQ(ToVector(arr), afterErase);
+}
+
+TEST(DynamicArray, ResizeAndClear)
+{
+	wtr::DynamicArray<int> arr = { 1, 2, 3 };
+
+	arr.Resize(5);
+	const std::vector<int> grown = { 1, 2, 3, 0, 0 };
+	EXPECT_EQ(ToVector(arr), grown);
+
+	arr.Resize(2);
+	const std::vector<int> shrunk = { 1, 2 };
+	EXPECT_EQ(ToVector(arr), shrunk);
+
+	arr.Clear();
+	EXPECT_EQ(arr.Size(), 0u);
+	EXPECT_TRUE(arr.Empty());
+}
+
+struct alignas(32) OverAligned
+{
+	float m_values[8];
+};
+
+TEST(DynamicArray, InsertRangeKeepsElements)
+{
+	wtr::DynamicArray<int> arr = { 1, 2, 3 };
+	wtr::DynamicArray<int> range = { 10, 20 };
+
+	arr.Insert(arr.begin(), range.begin(), range.end());
+	EXPECT_EQ(ToVector(arr), (std::vector<int>{ 10, 20, 1, 2, 3 }));
+
+	arr.Insert(arr.end(), range.begin(), range.end());
+	EXPECT_EQ(ToVector(arr), (std::vector<int>{ 10, 20, 1, 2, 3, 10, 20 }));
+
+	arr.Insert(arr.begin(), { 7, 8 });
+	EXPECT_EQ(ToVector(arr), (std::vector<int>{ 7, 8, 10, 20, 1, 2, 3, 10, 20 }));
+
+	wtr::DynamicArray<int> empty;
+	empty.Insert(empty.begin(), std::initializer_list<int>{});
+	EXPECT_TRUE(empty.Empty());
+}
+
+TEST(DynamicArray, OverAlignedElement)
+{
+	wtr::DynamicArray<OverAligned> arr;
+	for (int i = 0; i < 10; ++i)
 	{
-		TEST_CASE("2", "Sequential Allocate (No Overlap)");
+		arr.PushBack(OverAligned{});
+		EXPECT_EQ(reinterpret_cast<uintptr_t>(&arr[0]) % alignof(OverAligned), 0u);
+	}
+	EXPECT_EQ(arr.Size(), 10u);
+}
 
-		wtr::TLSFArena arena;
-		arena.Init(1024 * 1024);
+TEST(HashSet, IntegerSet)
+{
+	wtr::HashSet<int> set{ 3, 1, 2, 3, 4, 2, 2, 4 };
 
-		auto a = arena.Allocate(1024);
-		auto b = arena.Allocate(2048);
-		auto c = arena.Allocate(512);
+	set.Insert(10);
+	set.Insert(15);
+	auto result = set.Insert(10);
 
-		TEST_INFO() << "A : offset=" << a.offset << " size=" << a.size;
-		TEST_INFO() << "B : offset=" << b.offset << " size=" << b.size;
-		TEST_INFO() << "C : offset=" << c.offset << " size=" << c.size;
+	EXPECT_FALSE(result.second);
+	EXPECT_EQ(set.Size(), 6u);
+	EXPECT_TRUE(set.Contains(1));
+	EXPECT_TRUE(set.Contains(2));
+	EXPECT_TRUE(set.Contains(3));
+	EXPECT_TRUE(set.Contains(4));
+	EXPECT_TRUE(set.Contains(10));
+	EXPECT_TRUE(set.Contains(15));
+}
 
-		TEST_EXPECT(b.offset == a.offset + a.size);
-		TEST_EXPECT(c.offset == b.offset + b.size);
+TEST(HashSet, StringSetAndErase)
+{
+	wtr::HashSet<std::string> set;
+	set.Insert("Apple");
+	set.Insert("Banana");
+	set.Insert("Cherry");
+	EXPECT_EQ(set.Size(), 3u);
+
+	set.Erase("Apple");
+	EXPECT_EQ(set.Size(), 2u);
+
+	set.Erase("Ghost"); // non-existent key, must be a safe no-op
+	EXPECT_EQ(set.Size(), 2u);
+
+	auto it = set.Begin();
+	while (it != set.End())
+	{
+		it = set.Erase(it);
 	}
 
-	// Freed space should be reusable.
+	EXPECT_TRUE(set.Empty());
+}
+
+TEST(HashSet, CustomStructSet)
+{
+	struct Vector2
 	{
-		TEST_CASE("3", "Free & Reallocate");
+		int x, y;
 
-		wtr::TLSFArena arena;
-		arena.Init(1024 * 1024);
+		Vector2() = default;
+		Vector2(int _x, int _y) : x(_x), y(_y) {}
+		bool operator==(const Vector2& other) const { return x == other.x && y == other.y; }
+	};
 
-		auto a = arena.Allocate(1024);
-		arena.Deallocate(a);
+	struct Vector2Hasher
+	{
+		size_t operator()(const Vector2& v) const
+		{
+			return std::hash<int>()(v.x) ^ (std::hash<int>()(v.y) << 1);
+		}
+	};
 
-		auto b = arena.Allocate(1024);
+	wtr::HashSet<Vector2, Vector2Hasher> vecSet;
+	vecSet.Emplace(1, 1);
+	vecSet.Emplace(2, 2);
+	vecSet.Emplace(1, 1);
+	vecSet.Insert({ 3, 3 });
 
-		TEST_INFO() << "Freed A : offset=" << a.offset << ", Reallocated B : offset=" << b.offset;
-		TEST_EXPECT(b.offset == a.offset);
+	EXPECT_EQ(vecSet.Size(), 3u);
+}
+
+TEST(HashSet, EqualByElements)
+{
+	wtr::HashSet<int> cleared = { 1 };
+	cleared.Clear();
+	EXPECT_TRUE(cleared == wtr::HashSet<int>{});
+
+	wtr::HashSet<int> grown;
+	for (int i = 0; i < 200; ++i)
+	{
+		grown.Insert(i);
+	}
+	grown.Clear();
+	grown.Insert(2);
+	grown.Insert(1);
+
+	const wtr::HashSet<int> small = { 1, 2 };
+	EXPECT_TRUE(grown == small);
+	EXPECT_TRUE(grown != (wtr::HashSet<int>{ 1, 3 }));
+}
+
+TEST(HashSet, RehashStressTest)
+{
+	wtr::HashSet<int> set;
+	const int count = 200;
+	for (int i = 0; i < count; ++i)
+	{
+		set.Insert(i);
 	}
 
-	// Freeing neighbors should merge back into one block.
+	for (int i = 0; i < count; ++i)
 	{
-		TEST_CASE("4", "Merge on Free (Left/Right Neighbor)");
-
-		wtr::TLSFArena arena;
-		arena.Init(1024 * 1024);
-
-		auto a = arena.Allocate(1024);
-		auto b = arena.Allocate(1024);
-		auto c = arena.Allocate(1024);
-
-		TEST_STEP() << "Free B first : both neighbors still allocated -> no merge";
-		arena.Deallocate(b);
-
-		TEST_STEP() << "Free A : right neighbor(B) is free -> merges into A";
-		arena.Deallocate(a);
-
-		TEST_STEP() << "Free C : left neighbor(A+B merged) is free -> merges into one block";
-		arena.Deallocate(c);
-
-		const size_t mergedTarget = a.size + b.size + c.size;
-		auto merged = arena.Allocate(mergedTarget);
-
-		TEST_INFO() << "Merged Allocate : offset=" << merged.offset << " size=" << merged.size;
-		TEST_EXPECT(merged.offset == a.offset);
-		TEST_EXPECT(merged.size >= mergedTarget);
+		EXPECT_TRUE(set.Contains(i)) << "Key : " << i;
 	}
 
-	// Allocate several blocks, free all, the whole arena should be reclaimable.
+	EXPECT_EQ(set.Size(), static_cast<size_t>(count));
+}
+
+TEST(HashMap, IntStringMap)
+{
+	wtr::HashMap<int, std::string> map;
+	map[1] = "One";
+	map[2] = "Two";
+	map[10] = "Ten";
+	map.Emplace(5, "Five");
+	map[1] = "Uno";
+
+	EXPECT_EQ(map.Size(), 4u);
+	EXPECT_EQ(map[1], "Uno");
+	EXPECT_EQ(map[5], "Five");
+}
+
+TEST(HashMap, ConstMapAccess)
+{
+	wtr::HashMap<std::string, int> map;
+	map["HP"] = 100;
+	map["MP"] = 50;
+
+	const auto& constMap = map;
+	EXPECT_EQ(constMap.At("HP"), 100);
+	EXPECT_EQ(constMap.At("MP"), 50);
+}
+
+TEST(HashMap, TryEmplace)
+{
+	wtr::HashMap<int, int> map;
+	map[1] = 100;
+
+	auto first = map.TryEmplace(1, 999);
+	auto second = map.TryEmplace(2, 200);
+
+	EXPECT_FALSE(first.second);
+	EXPECT_EQ(map[1], 100);
+	EXPECT_TRUE(second.second);
+	EXPECT_EQ(map[2], 200);
+}
+
+TEST(HashMap, CustomStructKeyValue)
+{
+	struct PlayerID
 	{
-		TEST_CASE("5", "Full Cycle (Alloc All -> Free All -> Reclaim Whole Arena)");
+		int uid;
+		int serverId;
 
-		const size_t totalSize = 1024 * 1024;
-		wtr::TLSFArena arena;
-		arena.Init(totalSize);
+		PlayerID() = default;
+		PlayerID(int _uid, int _serverId) : uid(_uid), serverId(_serverId) {}
+		bool operator==(const PlayerID& other) const { return uid == other.uid && serverId == other.serverId; }
+	};
 
-		auto x = arena.Allocate(10000);
-		auto y = arena.Allocate(20000);
-		auto z = arena.Allocate(5000);
+	struct PlayerIDHasher
+	{
+		size_t operator()(const PlayerID& id) const
+		{
+			return std::hash<int>()(id.uid) ^ (std::hash<int>()(id.serverId) << 1);
+		}
+	};
 
-		TEST_STEP() << "Free in a mixed order (not purely sequential) to exercise all merge directions";
-		arena.Deallocate(y);
-		arena.Deallocate(x);
-		arena.Deallocate(z);
+	wtr::HashMap<PlayerID, int, PlayerIDHasher> playerMap;
 
-		auto full = arena.Allocate(totalSize);
+	PlayerID p1 = { 1001, 1 };
+	PlayerID p2 = { 1002, 1 };
 
-		TEST_INFO() << "Full Reclaim : offset=" << full.offset << " size=" << full.size;
-		TEST_EXPECT(full.offset == 0);
-		TEST_EXPECT(full.size == totalSize);
+	playerMap[p1] = 100;
+	playerMap[p2] = 200;
+	playerMap[p1] -= 10;
+
+	EXPECT_EQ(playerMap[p1], 90);
+
+	playerMap.Erase(p2);
+	EXPECT_TRUE(playerMap.Find(p2) == playerMap.End());
+	EXPECT_TRUE(playerMap.Find(p1) != playerMap.End());
+}
+
+TEST(HashMap, ReserveKeepsElements)
+{
+	wtr::HashMap<int, int> map;
+	for (int i = 100; i < 110; ++i)
+	{
+		map[i] = i;
 	}
 
-	// Reusing an isolated free block that exactly fits.
+	map.Reserve(977);
+	EXPECT_GE(map.MaxSize(), 977u);
+
+	map.Reserve(1);
+	EXPECT_EQ(map.Size(), 10u);
+	for (int i = 100; i < 110; ++i)
 	{
-		TEST_CASE("6", "Exact-Size Match Allocate & Double-Allocation Guard");
+		ASSERT_TRUE(map.Contains(i)) << "Key : " << i;
+		EXPECT_EQ(map.At(i), i);
+	}
+}
 
-		wtr::TLSFArena arena;
-		arena.Init(1024 * 1024);
+TEST(HashMap, EqualByKeyAndValue)
+{
+	wtr::HashMap<int, int> lhs;
+	lhs[1] = 10;
 
-		auto a = arena.Allocate(2048);
-		auto b = arena.Allocate(2048);
-		auto c = arena.Allocate(2048);
+	wtr::HashMap<int, int> rhs;
+	rhs[1] = 10;
+	EXPECT_TRUE(lhs == rhs);
 
-		// B is sandwiched between two still-allocated blocks, so freeing it
-		// cannot merge with either neighbor - it stays an isolated, exact-size free block.
-		arena.Deallocate(b);
+	rhs[1] = 20;
+	EXPECT_TRUE(lhs != rhs);
+}
 
-		auto d = arena.Allocate(2048);
-
-		TEST_INFO() << "B (freed) : offset=" << b.offset << " size=" << b.size;
-		TEST_INFO() << "D (reallocated) : offset=" << d.offset << " size=" << d.size;
-		TEST_EXPECT(d.offset == b.offset);
-		TEST_EXPECT(d.size == b.size);
-
-		// D is now allocated again (not free). Requesting the same size again must NOT
-		// hand back the same block - this guards against the exact-match double-allocation bug.
-		auto e = arena.Allocate(2048);
-
-		TEST_INFO() << "E (should differ from D) : offset=" << e.offset << " size=" << e.size;
-		TEST_EXPECT(e.offset != d.offset);
+TEST(HashMap, RehashStressTest)
+{
+	wtr::HashMap<int, int> map;
+	const int count = 200;
+	for (int i = 0; i < count; ++i)
+	{
+		map[i] = i * 10;
 	}
 
+	for (int i = 0; i < count; ++i)
 	{
-		TEST_CASE("7", "Multiple Free Blocks Sharing One Size Bucket");
-
-		wtr::TLSFArena arena;
-		arena.Init(1024 * 1024);
-
-		// Wall off each candidate with an allocated neighbor so freeing it
-		// can never merge away - forces a,b,c to stay free at the exact same time.
-		auto a = arena.Allocate(1024);      // offset 0
-		auto wall1 = arena.Allocate(1024);  // offset 1024, stays allocated
-		auto b = arena.Allocate(1024);      // offset 2048
-		auto wall2 = arena.Allocate(1024);  // offset 3072, stays allocated
-		auto c = arena.Allocate(1024);      // offset 4096
-		auto wall3 = arena.Allocate(1024);  // offset 5120, stays allocated
-
-		arena.Deallocate(a);
-		arena.Deallocate(b);
-		arena.Deallocate(c);
-
-		TEST_INFO() << "Freed A : offset=" << a.offset << ", B : offset=" << b.offset << ", C : offset=" << c.offset;
-
-		// All three now sit free, at the same time, in the same size bucket.
-		auto d = arena.Allocate(1024);
-		auto e = arena.Allocate(1024);
-		auto f = arena.Allocate(1024);
-
-		TEST_INFO() << "D : offset=" << d.offset << ", E : offset=" << e.offset << ", F : offset=" << f.offset;
-
-		std::vector<size_t> expected = { a.offset, b.offset, c.offset };
-		std::vector<size_t> actual = { d.offset, e.offset, f.offset };
-
-		std::sort(expected.begin(), expected.end());
-		std::sort(actual.begin(), actual.end());
-
-		TEST_EXPECT(expected == actual); // all three reused, no loss, no duplication
+		ASSERT_TRUE(map.Find(i) != map.End()) << "Key : " << i;
+		EXPECT_EQ(map[i], i * 10);
 	}
 
-	// The block of the size class can be smaller than the request, it is never returned.
+	EXPECT_EQ(map.Size(), static_cast<size_t>(count));
+}
+
+TEST(Arena, BasicAllocateAndDeallocate)
+{
+	wtr::Arena arena;
+
+	void* memory = arena.allocate(sizeof(int));
+	ASSERT_NE(memory, nullptr);
+
+	int* value = new (memory) int(42);
+	EXPECT_EQ(*value, 42);
+
+	arena.deallocate(memory);
+}
+
+// Arena has no shared buffer, so writing through one block must never disturb another,
+// and freeing out of order (b, then a, then c) must not corrupt the page list.
+TEST(Arena, MultipleIndependentAllocations)
+{
+	wtr::Arena arena;
+
+	void* a = arena.allocate(64);
+	void* b = arena.allocate(128);
+	void* c = arena.allocate(256);
+
+	EXPECT_NE(a, b);
+	EXPECT_NE(b, c);
+	EXPECT_NE(a, c);
+
+	std::memset(a, 0xAA, 64);
+	std::memset(c, 0xCC, 256);
+
+	EXPECT_EQ(static_cast<unsigned char*>(a)[63], 0xAA);
+	EXPECT_EQ(static_cast<unsigned char*>(c)[255], 0xCC);
+
+	arena.deallocate(b);
+	arena.deallocate(a);
+	arena.deallocate(c);
+}
+
+TEST(Arena, DefaultOperatorNewAlignment)
+{
+	wtr::Arena arena;
+
+	void* memory = arena.allocate(sizeof(double), alignof(double));
+	EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % alignof(double), 0u);
+
+	arena.deallocate(memory);
+}
+
+TEST(Arena, MoveConstructorTransfersOwnership)
+{
+	wtr::Arena source;
+	void* memory = source.allocate(32);
+	EXPECT_NE(memory, nullptr);
+
+	wtr::Arena moved = std::move(source);
+
+	// The moved-from arena no longer owns any page, so only 'moved' may deallocate it safely.
+	moved.deallocate(memory);
+	SUCCEED();
+}
+
+TEST(Arena, OverAlignment)
+{
+	wtr::Arena arena;
+
+	for (const size_t alignSize : { 32, 64, 4096 })
 	{
-		TEST_CASE("8", "Never Smaller Than The Request");
+		for (const size_t size : { 1, 100, 70000 })
+		{
+			void* memory = arena.allocate(size, alignSize);
+			ASSERT_NE(memory, nullptr);
+			EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % alignSize, 0u);
+			std::memset(memory, 0xAB, size);
+		}
+	}
+}
 
-		wtr::TLSFArena arena;
-		arena.Init(4 * 1024 * 1024);
+TEST(Arena, UnsupportedAlignment)
+{
+	wtr::Arena arena;
 
-		auto a = arena.Allocate(4096);
-		auto wall = arena.Allocate(100);
+	EXPECT_EQ(arena.allocate(64, 0), nullptr);
+	EXPECT_EQ(arena.allocate(64, 24), nullptr);
+}
 
-		arena.Deallocate(a);
+TEST(Arena, Alignment16)
+{
+	wtr::Arena arena;
 
-		auto b = arena.Allocate(4097);
+	for (const size_t size : { 1, 24, 100 })
+	{
+		void* memory = arena.allocate(size, 16);
 
-		TEST_INFO() << "A : size=" << a.size << ", B (request 4097) : offset=" << b.offset << " size=" << b.size;
-		TEST_EXPECT(b.index != wtr::TLSFArena::NULL_INDEX);
-		TEST_EXPECT(b.size >= 4097);
-		TEST_EXPECT(b.offset != a.offset);
+		ASSERT_NE(memory, nullptr) << "Size : " << size;
+		EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % 16, 0u) << "Size : " << size;
+	}
+}
 
-		arena.Deallocate(wall);
-		arena.Deallocate(b);
-		TEST_EXPECT(arena.IsEmpty());
+// Consecutive allocate<T>() calls land in the same page at increasing addresses,
+// since this is a pure bump pointer, not a free-list allocator.
+TEST(LinearArena, BasicBumpAllocation)
+{
+	wtr::LinearArena arena;
+
+	int* a = new (arena.allocate<int>()) int(1);
+	int* b = new (arena.allocate<int>()) int(2);
+	int* c = new (arena.allocate<int>()) int(3);
+
+	EXPECT_EQ(*a, 1);
+	EXPECT_EQ(*b, 2);
+	EXPECT_EQ(*c, 3);
+	EXPECT_LT(a, b);
+	EXPECT_LT(b, c);
+}
+
+// Mixed-size allocations must still land on aligned addresses.
+TEST(LinearArena, AlignmentWithinAPage)
+{
+	wtr::LinearArena arena;
+
+	arena.allocate(1, alignof(char)); // misalign the bump offset first
+	double* aligned = static_cast<double*>(arena.allocate(sizeof(double), alignof(double)));
+
+	EXPECT_EQ(reinterpret_cast<uintptr_t>(aligned) % alignof(double), 0u);
+}
+
+TEST(LinearArena, OversizedAllocationForcesANewPage)
+{
+	wtr::LinearArena arena;
+
+	const size_t bigSize = 128 * 1024; // bigger than Page::MIN_SIZE
+	void* big = arena.allocate(bigSize, alignof(std::max_align_t));
+
+	ASSERT_NE(big, nullptr);
+
+	std::memset(big, 0xEE, bigSize);
+	EXPECT_EQ(static_cast<unsigned char*>(big)[bigSize - 1], 0xEE);
+}
+
+// Once one page can no longer fit the next request, GetPage() falls through and a second
+// page is created automatically.
+TEST(LinearArena, MultiplePagesChainTogether)
+{
+	wtr::LinearArena arena;
+
+	const size_t blockSize = 20 * 1024; // 4 of these exceed one 64KB page
+	void* first = arena.allocate(blockSize, alignof(std::max_align_t));
+	void* second = arena.allocate(blockSize, alignof(std::max_align_t));
+	void* third = arena.allocate(blockSize, alignof(std::max_align_t));
+	void* fourth = arena.allocate(blockSize, alignof(std::max_align_t)); // spills into a new page
+
+	EXPECT_NE(first, nullptr);
+	EXPECT_NE(second, nullptr);
+	EXPECT_NE(third, nullptr);
+	EXPECT_NE(fourth, nullptr);
+}
+
+// Reset() rewinds every page's bump offset back to 0 without releasing the underlying
+// memory, so the next allocate() reuses the same address as before. There is no per-object
+// deallocate() here - LinearArena only supports resetting the whole arena at once.
+TEST(LinearArena, ResetReusesPageMemory)
+{
+	wtr::LinearArena arena;
+
+	int* before = new (arena.allocate<int>()) int(10);
+	void* beforeAddr = before;
+
+	arena.Reset();
+
+	int* after = new (arena.allocate<int>()) int(20);
+	void* afterAddr = after;
+
+	EXPECT_EQ(beforeAddr, afterAddr);
+}
+
+TEST(LinearArena, ResetReusesLargePage)
+{
+	wtr::LinearArena arena;
+
+	void* before = arena.allocate(128 * 1024);
+	arena.Reset();
+	EXPECT_EQ(arena.allocate(128 * 1024), before);
+}
+
+TEST(LinearArena, OverAlignment)
+{
+	wtr::LinearArena arena;
+
+	for (const size_t alignSize : { 32, 64, 4096 })
+	{
+		for (const size_t size : { 1, 100, 70000 })
+		{
+			void* memory = arena.allocate(size, alignSize);
+			ASSERT_NE(memory, nullptr);
+			EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % alignSize, 0u);
+			std::memset(memory, 0xAB, size);
+		}
+	}
+}
+
+TEST(LinearArena, UnsupportedAlignment)
+{
+	wtr::LinearArena arena;
+
+	EXPECT_EQ(arena.allocate(64, 0), nullptr);
+	EXPECT_EQ(arena.allocate(64, 24), nullptr);
+}
+
+TEST(LinearArena, Alignment16)
+{
+	wtr::LinearArena arena;
+
+	for (const size_t size : { 1, 24, 100 })
+	{
+		arena.allocate(1, alignof(char)); // misalign the bump offset first
+		void* memory = arena.allocate(size, 16);
+
+		ASSERT_NE(memory, nullptr) << "Size : " << size;
+		EXPECT_EQ(reinterpret_cast<uintptr_t>(memory) % 16, 0u) << "Size : " << size;
+	}
+}
+
+TEST(TLSFArena, EmptyArenaAndOversizedRequest)
+{
+	wtr::TLSFArena arena;
+	EXPECT_EQ(arena.allocate(16).index, wtr::TLSFArena::NULL_INDEX);
+
+	arena.Init(0);
+	EXPECT_EQ(arena.allocate(16).index, wtr::TLSFArena::NULL_INDEX);
+
+	arena.Init(1024);
+	EXPECT_EQ(arena.allocate(SIZE_MAX, 256).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_EQ(arena.allocate(16, SIZE_MAX).index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_NE(arena.allocate(1024).index, wtr::TLSFArena::NULL_INDEX);
+}
+
+TEST(TLSFArena, InitAgainDropsOldBlocks)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024);
+	arena.allocate(512);
+
+	arena.Init(2048);
+	const wtr::TLSFArena::Allocation whole = arena.allocate(2048);
+	ASSERT_NE(whole.index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_EQ(whole.offset, 0u);
+	EXPECT_EQ(whole.size, 2048u);
+}
+
+TEST(TLSFArena, DoubleDeallocateIsIgnored)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024);
+
+	const wtr::TLSFArena::Allocation a = arena.allocate(256);
+	const wtr::TLSFArena::Allocation b = arena.allocate(256);
+	const wtr::TLSFArena::Allocation c = arena.allocate(256);
+
+	arena.deallocate(a);
+	arena.deallocate(a);
+	arena.deallocate(b);
+	arena.deallocate(b);
+	arena.deallocate(a);
+
+	const wtr::TLSFArena::Allocation x = arena.allocate(256);
+	const wtr::TLSFArena::Allocation y = arena.allocate(256);
+	EXPECT_NE(x.offset, y.offset);
+	EXPECT_NE(x.offset, c.offset);
+	EXPECT_NE(y.offset, c.offset);
+
+	arena.deallocate(x);
+	arena.deallocate(y);
+	arena.deallocate(c);
+	EXPECT_TRUE(arena.IsEmpty());
+	EXPECT_NE(arena.allocate(1024).index, wtr::TLSFArena::NULL_INDEX);
+}
+
+TEST(TLSFArena, InitAndSingleAllocate)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024 * 1024);
+
+	auto alloc = arena.allocate(1000);
+
+	EXPECT_EQ(alloc.offset, 0u);
+	EXPECT_GE(alloc.size, 1000u);
+}
+
+TEST(TLSFArena, SequentialAllocate)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024 * 1024);
+
+	auto a = arena.allocate(1024);
+	auto b = arena.allocate(2048);
+	auto c = arena.allocate(512);
+
+	EXPECT_EQ(b.offset, a.offset + a.size);
+	EXPECT_EQ(c.offset, b.offset + b.size);
+}
+
+TEST(TLSFArena, FreeAndReallocate)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024 * 1024);
+
+	auto a = arena.allocate(1024);
+	arena.deallocate(a);
+
+	auto b = arena.allocate(1024);
+
+	EXPECT_EQ(b.offset, a.offset);
+}
+
+TEST(TLSFArena, MergeOnFree)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024 * 1024);
+
+	auto a = arena.allocate(1024);
+	auto b = arena.allocate(1024);
+	auto c = arena.allocate(1024);
+
+	// Free B first : both neighbors still allocated -> no merge
+	arena.deallocate(b);
+
+	// Free A : right neighbor(B) is free -> merges into A
+	arena.deallocate(a);
+
+	// Free C : left neighbor(A+B merged) is free -> merges into one block
+	arena.deallocate(c);
+
+	const size_t mergedTarget = a.size + b.size + c.size;
+	auto merged = arena.allocate(mergedTarget);
+
+	EXPECT_EQ(merged.offset, a.offset);
+	EXPECT_GE(merged.size, mergedTarget);
+}
+
+TEST(TLSFArena, FullCycle)
+{
+	const size_t totalSize = 1024 * 1024;
+	wtr::TLSFArena arena;
+	arena.Init(totalSize);
+
+	auto x = arena.allocate(10000);
+	auto y = arena.allocate(20000);
+	auto z = arena.allocate(5000);
+
+	// Free in a mixed order (not purely sequential) to exercise all merge directions
+	arena.deallocate(y);
+	arena.deallocate(x);
+	arena.deallocate(z);
+
+	auto full = arena.allocate(totalSize);
+
+	EXPECT_EQ(full.offset, 0u);
+	EXPECT_EQ(full.size, totalSize);
+}
+
+TEST(TLSFArena, ExactSizeMatchAndDoubleAllocationGuard)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024 * 1024);
+
+	auto a = arena.allocate(2048);
+	auto b = arena.allocate(2048);
+	auto c = arena.allocate(2048);
+
+	// B is sandwiched between two still-allocated blocks, so freeing it
+	// cannot merge with either neighbor - it stays an isolated, exact-size free block.
+	arena.deallocate(b);
+
+	auto d = arena.allocate(2048);
+
+	EXPECT_EQ(d.offset, b.offset);
+	EXPECT_EQ(d.size, b.size);
+
+	// D is now allocated again (not free). Requesting the same size again must NOT
+	// hand back the same block - this guards against the exact-match double-allocation bug.
+	auto e = arena.allocate(2048);
+
+	EXPECT_NE(e.offset, d.offset);
+}
+
+TEST(TLSFArena, MultipleFreeBlocksSharingOneSizeBucket)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024 * 1024);
+
+	// Wall off each candidate with an allocated neighbor so freeing it
+	// can never merge away - forces a,b,c to stay free at the exact same time.
+	auto a = arena.allocate(1024);
+	auto wall1 = arena.allocate(1024);
+	auto b = arena.allocate(1024);
+	auto wall2 = arena.allocate(1024);
+	auto c = arena.allocate(1024);
+	auto wall3 = arena.allocate(1024);
+
+	arena.deallocate(a);
+	arena.deallocate(b);
+	arena.deallocate(c);
+
+	auto d = arena.allocate(1024);
+	auto e = arena.allocate(1024);
+	auto f = arena.allocate(1024);
+
+	std::vector<size_t> expected = { a.offset, b.offset, c.offset };
+	std::vector<size_t> actual = { d.offset, e.offset, f.offset };
+
+	std::sort(expected.begin(), expected.end());
+	std::sort(actual.begin(), actual.end());
+
+	EXPECT_EQ(expected, actual);
+}
+
+// The block of the size class can be smaller than the request, it is never returned.
+TEST(TLSFArena, NeverSmallerThanTheRequest)
+{
+	wtr::TLSFArena arena;
+	arena.Init(4 * 1024 * 1024);
+
+	auto a = arena.allocate(4096);
+	auto wall = arena.allocate(100);
+
+	arena.deallocate(a);
+
+	auto b = arena.allocate(4097);
+
+	EXPECT_NE(b.index, wtr::TLSFArena::NULL_INDEX);
+	EXPECT_GE(b.size, 4097u);
+	EXPECT_NE(b.offset, a.offset);
+
+	arena.deallocate(wall);
+	arena.deallocate(b);
+	EXPECT_TRUE(arena.IsEmpty());
+}
+
+TEST(TLSFArena, AlignedOffset)
+{
+	wtr::TLSFArena arena;
+	arena.Init(1024 * 1024);
+
+	const size_t aligns[] = { 4, 16, 256, 4096, 65536 };
+
+	std::vector<wtr::TLSFArena::Allocation> allocations;
+	for (const size_t align : aligns)
+	{
+		// An odd sized block in front shifts the offset, so each alignment needs a gap
+		allocations.push_back(arena.allocate(1));
+		auto a = arena.allocate(100, align);
+
+		EXPECT_NE(a.index, wtr::TLSFArena::NULL_INDEX) << "Align : " << align;
+		EXPECT_EQ(a.offset % align, 0u) << "Align : " << align;
+		EXPECT_GE(a.size, 100u) << "Align : " << align;
+
+		allocations.push_back(a);
 	}
 
+	for (const auto& allocation : allocations)
 	{
-		TEST_CASE("9", "Aligned Offset (Gap Returned To The Free List)");
+		arena.deallocate(allocation);
+	}
 
-		wtr::TLSFArena arena;
-		arena.Init(1024 * 1024);
+	// All the gaps are returned and merged, the whole arena is reclaimable
+	EXPECT_TRUE(arena.IsEmpty());
 
-		const size_t aligns[] = { 4, 16, 256, 4096, 65536 };
+	auto full = arena.allocate(1024 * 1024);
+	EXPECT_EQ(full.offset, 0u);
+	EXPECT_EQ(full.size, 1024u * 1024u);
+}
 
-		std::vector<wtr::TLSFArena::Allocation> allocations;
-		bool aligned = true;
-		bool enough = true;
+// The arena of the single block (the dedicated arena) must serve the whole size, even if the size is not on the class boundary.
+TEST(TLSFArena, WholeSizeRequest)
+{
+	const size_t sizes[] = { 8294400, 7372800, 5000000, 6 * 1024 * 1024 + 1, 22369792 };
+	const size_t aligns[] = { 0, 256 };
+
+	for (const size_t size : sizes)
+	{
 		for (const size_t align : aligns)
 		{
-			// An odd sized block in front shifts the offset, so each alignment needs a gap
-			allocations.push_back(arena.Allocate(1));
-			auto a = arena.Allocate(100, align);
+			// The size of the aligned allocation is the multiple of the alignment, so the arena has the aligned size
+			const size_t total = (align == 0) ? size : (((size + align - 1) / align) * align);
 
-			TEST_INFO() << "Align : " << align << ", offset=" << a.offset << " size=" << a.size;
-			aligned = aligned && (a.index != wtr::TLSFArena::NULL_INDEX) && (a.offset % align == 0);
-			enough = enough && (a.size >= 100);
-
-			allocations.push_back(a);
-		}
-
-		TEST_EXPECT(aligned);
-		TEST_EXPECT(enough);
-
-		for (const auto& allocation : allocations)
-		{
-			arena.Deallocate(allocation);
-		}
-
-		TEST_STEP() << "All the gaps are returned and merged, the whole arena is reclaimable";
-		TEST_EXPECT(arena.IsEmpty());
-
-		auto full = arena.Allocate(1024 * 1024);
-		TEST_EXPECT(full.offset == 0);
-		TEST_EXPECT(full.size == 1024 * 1024);
-	}
-
-	// The arena of the single block (the dedicated arena) must serve the whole size, even if the size is not on the class boundary.
-	{
-		TEST_CASE("10", "Whole Size Request (Dedicated Arena)");
-
-		const size_t sizes[] = { 8294400, 7372800, 5000000, 6 * 1024 * 1024 + 1, 22369792 };
-		const size_t aligns[] = { 0, 256 };
-
-		bool passed = true;
-		for (const size_t size : sizes)
-		{
-			for (const size_t align : aligns)
-			{
-				// The size of the aligned allocation is the multiple of the alignment, so the arena has the aligned size
-				const size_t total = (align == 0) ? size : (((size + align - 1) / align) * align);
-
-				wtr::TLSFArena arena;
-				arena.Init(total);
-
-				auto whole = arena.Allocate(size, align);
-
-				TEST_INFO() << "Size : " << size << ", Align : " << align << ", offset=" << whole.offset << " size=" << whole.size;
-				passed = passed && (whole.index != wtr::TLSFArena::NULL_INDEX) && (whole.offset == 0) && (whole.size == total);
-			}
-		}
-
-		TEST_EXPECT(passed);
-	}
-
-	{
-		TEST_CASE("11", "Free All & Whole Size Again (IsEmpty)");
-
-		const size_t sizes[] = { 8294400, 5000000, 22369792 };
-
-		bool passed = true;
-		for (const size_t size : sizes)
-		{
 			wtr::TLSFArena arena;
-			arena.Init(size);
+			arena.Init(total);
 
-			auto a = arena.Allocate(1000);
-			auto b = arena.Allocate(3000, 256);
-			auto c = arena.Allocate(70000, 4096);
+			auto whole = arena.allocate(size, align);
 
-			arena.Deallocate(b);
-			arena.Deallocate(a);
-			arena.Deallocate(c);
-
-			auto whole = arena.Allocate(size);
-
-			TEST_INFO() << "Size : " << size << ", offset=" << whole.offset << " size=" << whole.size;
-			passed = passed && (whole.index != wtr::TLSFArena::NULL_INDEX) && (whole.offset == 0) && (whole.size == size);
-
-			arena.Deallocate(whole);
-			passed = passed && arena.IsEmpty();
+			EXPECT_NE(whole.index, wtr::TLSFArena::NULL_INDEX) << "Size : " << size << ", Align : " << align;
+			EXPECT_EQ(whole.offset, 0u) << "Size : " << size << ", Align : " << align;
+			EXPECT_EQ(whole.size, total) << "Size : " << size << ", Align : " << align;
 		}
-
-		TEST_EXPECT(passed);
 	}
-
-	TEST_SUITE_END();
 }
 
-void VariantTest()
+TEST(TLSFArena, FreeAllAndWholeSizeAgain)
 {
-	TEST_SUITE_BEGIN("Variant");
+	const size_t sizes[] = { 8294400, 5000000, 22369792 };
 
+	for (const size_t size : sizes)
 	{
-		TEST_CASE("1", "Base Type");
+		wtr::TLSFArena arena;
+		arena.Init(size);
 
-		wtr::Variant<int, float, double> var;
+		auto a = arena.allocate(1000);
+		auto b = arena.allocate(3000, 256);
+		auto c = arena.allocate(70000, 4096);
 
-		var.Set(1.0f);
+		arena.deallocate(b);
+		arena.deallocate(a);
+		arena.deallocate(c);
 
-		TEST_EXPECT(var.Is<float>());
-		TEST_EXPECT(var.Get<float>() == 1.0f);
-		TEST_EXPECT(var.GetIndex() == 1);
+		auto whole = arena.allocate(size);
 
-		var.Set(2.0);
+		EXPECT_NE(whole.index, wtr::TLSFArena::NULL_INDEX) << "Size : " << size;
+		EXPECT_EQ(whole.offset, 0u) << "Size : " << size;
+		EXPECT_EQ(whole.size, size);
 
-		TEST_EXPECT(var.Is<double>());
-		TEST_EXPECT(!var.Is<float>());
-		TEST_EXPECT(var.Get<double>() == 2.0);
-		TEST_EXPECT(var.GetIndex() == 2);
+		arena.deallocate(whole);
+		EXPECT_TRUE(arena.IsEmpty()) << "Size : " << size;
 	}
+}
 
+TEST(Variant, LvalueIsCopied)
+{
+	std::string text = "a text longer than the small string buffer";
+	const std::string expected = text;
+
+	wtr::Variant<int, std::string> constructed(text);
+	EXPECT_EQ(text, expected);
+
+	wtr::Variant<int, std::string> assigned;
+	assigned = text;
+	EXPECT_EQ(text, expected);
+	EXPECT_EQ(assigned.Get<std::string>(), expected);
+}
+
+TEST(Variant, BaseType)
+{
+	wtr::Variant<int, float, double> var;
+
+	var.Set(1.0f);
+
+	EXPECT_TRUE(var.Is<float>());
+	EXPECT_EQ(var.Get<float>(), 1.0f);
+	EXPECT_EQ(var.GetIndex(), 1u);
+
+	var.Set(2.0);
+
+	EXPECT_TRUE(var.Is<double>());
+	EXPECT_FALSE(var.Is<float>());
+	EXPECT_EQ(var.Get<double>(), 2.0);
+	EXPECT_EQ(var.GetIndex(), 2u);
+}
+
+TEST(Variant, Copy)
+{
+	wtr::Variant<int, float, double> var;
+
+	var.Set(100);
+
+	wtr::Variant<int, float, double> var1 = var;
+
+	EXPECT_TRUE(var1.Is<int>());
+	EXPECT_EQ(var1.Get<int>(), 100);
+}
+
+TEST(Variant, ObjectDestruct)
+{
+	const int aliveBefore = TrackedObject::s_alive;
+
+	wtr::Variant<int, TrackedObject> var2;
+
+	var2.Set(TrackedObject(1));
+	EXPECT_TRUE(var2.Is<TrackedObject>());
+	EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
+
+	// Set(1) must destroy the held Object
+	var2.Set(1);
+	EXPECT_TRUE(var2.Is<int>());
+	EXPECT_FALSE(var2.Is<TrackedObject>());
+	EXPECT_EQ(TrackedObject::s_alive, aliveBefore);
+}
+
+TEST(Variant, STLContainer)
+{
+	wtr::Variant<std::vector<int>, std::vector<float>, std::vector<double>> var3;
+	var3.Set(std::vector<int>{ 1, 2, 3, 4, 5 });
+
+	EXPECT_TRUE(var3.Is<std::vector<int>>());
+	EXPECT_EQ(var3.Get<std::vector<int>>()[0], 1);
+	EXPECT_EQ(var3.Get<std::vector<int>>().size(), 5u);
+}
+
+TEST(Variant, DeepCopy)
+{
+	struct Object
 	{
-		TEST_CASE("2", "Copy");
+		std::shared_ptr<Object> spChild;
+		int Value;
 
-		wtr::Variant<int, float, double> var;
-
-		var.Set(100);
-
-		wtr::Variant<int, float, double> var1 = var;
-
-		TEST_EXPECT(var1.Is<int>());
-		TEST_EXPECT(var1.Get<int>() == 100);
-	}
-
-	{
-		TEST_CASE("3", "Object Destruct");
-
-		class Object
+		Object()
+			: spChild(nullptr)
+			, Value(0)
 		{
-		public:
-			Object()
-			{
-				LOGINFO() << "Object Constructor!";
-			}
-			~Object()
-			{
-				LOGINFO() << "Object Destructor!";
-			}
-		};
-
-		wtr::Variant<int, Object> var2;
-
-		var2.Set(Object());
-		TEST_EXPECT(var2.Is<Object>());
-
-		TEST_STEP() << "Set(1) must destroy the held Object";
-		var2.Set(1);
-		TEST_EXPECT(var2.Is<int>());
-		TEST_EXPECT(!var2.Is<Object>());
-	}
-
-	{
-		TEST_CASE("4", "STL Container");
-
-		wtr::Variant<std::vector<int>, std::vector<float>, std::vector<double>> var3;
-		var3.Set(std::vector<int>{ 1, 2, 3, 4, 5 });
-
-		TEST_EXPECT(var3.Is<std::vector<int>>());
-		TEST_EXPECT(var3.Get<std::vector<int>>()[0] == 1);
-		TEST_EXPECT(var3.Get<std::vector<int>>().size() == 5);
-	}
-
-	{
-		TEST_CASE("5", "Deep Copy");
-
-		struct Object
-		{
-			std::shared_ptr<Object> spChild;
-			int Value;
-
-			Object()
-				: spChild(nullptr)
-				, Value(0)
-			{
-			}
-
-			Object(const Object& _other)
-				: spChild(_other.spChild)
-				, Value(_other.Value)
-			{
-			}
-		};
-
-		wtr::Variant<int, std::string, Object> var1;
-		wtr::Variant<int, std::string, Object> var2;
-		wtr::Variant<int, std::string, Object> var3;
-
-		var1.Set<std::string>("Hello World!");
-
-		var2 = var1;
-
-		TEST_EXPECT(var2.Get<std::string>() == "Hello World!");
-		TEST_EXPECT(var1.Get<std::string>() == "Hello World!"); // source untouched by the copy
-
-		var3 = std::move(var1);
-
-		TEST_EXPECT(var3.Get<std::string>() == "Hello World!");
-	}
-
-	{
-		TEST_CASE("6", "Hash Value");
-
-		wtr::Variant<int, float, double> var4, var5, var6, var7;
-		var4.Set(1.0f);
-		var5.Set(1.2f);
-		var6.Set(0.0f);
-		var7.Set(2.0f);
-
-		TEST_INFO() << "Hash Value : " << var4.GetHash();
-		TEST_INFO() << "Hash Value : " << var5.GetHash();
-		TEST_INFO() << "Hash Value : " << var6.GetHash();
-		TEST_INFO() << "Hash Value : " << var7.GetHash();
-
-		wtr::Variant<int, float, double> sameAsVar4 = var4;
-		TEST_EXPECT(sameAsVar4.GetHash() == var4.GetHash());
-
-		wtr::HashSet<wtr::Variant<int, float, double>> set;
-
-		set.Insert(var4);
-		set.Insert(var5);
-		set.Insert(var6);
-		set.Insert(var7);
-		set.Insert(sameAsVar4); // duplicate of var4
-
-		TEST_EXPECT(set.Size() == 4);
-
-		for (auto& iter : set)
-		{
-			TEST_INFO() << "Value : " << iter.Get<float>() << " | Hash Value : " << iter.GetHash();
 		}
 
-		struct Object
+		Object(const Object& _other)
+			: spChild(_other.spChild)
+			, Value(_other.Value)
 		{
-			using ObjectList = std::vector<std::shared_ptr<Object>>;
-			using Value = wtr::Variant<bool, int, float, double, std::string, ObjectList>;
+		}
+	};
 
-			Object() {};
+	wtr::Variant<int, std::string, Object> var1;
+	wtr::Variant<int, std::string, Object> var2;
+	wtr::Variant<int, std::string, Object> var3;
 
-			Value m_Value;
-		};
+	var1.Set<std::string>("Hello World!");
 
-		wtr::Variant<std::string, int, Object, std::vector<float>> var8, var9;
-		var8.Set(std::string("Hello World!"));
-		var9.Set(Object());
+	var2 = var1;
 
-		TEST_INFO() << "Hash Value : " << var8.GetHash();
-		TEST_INFO() << "Hash Value : " << var9.GetHash();
+	EXPECT_EQ(var2.Get<std::string>(), "Hello World!");
+	EXPECT_EQ(var1.Get<std::string>(), "Hello World!");
 
-		wtr::Variant<std::string, int, Object, std::vector<float>> sameAsVar8 = var8;
-		TEST_EXPECT(sameAsVar8.GetHash() == var8.GetHash());
-	}
+	var3 = std::move(var1);
 
-	TEST_SUITE_END();
+	EXPECT_EQ(var3.Get<std::string>(), "Hello World!");
+}
+
+TEST(Variant, HashValue)
+{
+	wtr::Variant<int, float, double> var4, var5, var6, var7;
+	var4.Set(1.0f);
+	var5.Set(1.2f);
+	var6.Set(0.0f);
+	var7.Set(2.0f);
+
+	wtr::Variant<int, float, double> sameAsVar4 = var4;
+	EXPECT_EQ(sameAsVar4.GetHash(), var4.GetHash());
+
+	wtr::HashSet<wtr::Variant<int, float, double>> set;
+
+	set.Insert(var4);
+	set.Insert(var5);
+	set.Insert(var6);
+	set.Insert(var7);
+	set.Insert(sameAsVar4);
+
+	EXPECT_EQ(set.Size(), 4u);
+
+	struct Object
+	{
+		using ObjectList = std::vector<std::shared_ptr<Object>>;
+		using Value = wtr::Variant<bool, int, float, double, std::string, ObjectList>;
+
+		Object() {};
+
+		Value m_Value;
+	};
+
+	wtr::Variant<std::string, int, Object, std::vector<float>> var8, var9;
+	var8.Set(std::string("Hello World!"));
+	var9.Set(Object());
+
+	EXPECT_EQ(var9.GetHash(), 0u); // the Object has no std::hash
+
+	wtr::Variant<std::string, int, Object, std::vector<float>> sameAsVar8 = var8;
+	EXPECT_EQ(sameAsVar8.GetHash(), var8.GetHash());
 }
 
 enum eBit : uint8_t
@@ -1429,16 +1396,13 @@ static eBit Or(eBit a, eBit b)
 	return static_cast<eBit>(a | b);
 }
 
-// Logs the input before applying it, so the log reads as a step-by-step scenario.
-static void AddLogged(RangeList& list, size_t start, size_t end, eBit bit)
+static void Add(RangeList& list, size_t start, size_t end, eBit bit)
 {
-	TEST_STEP() << "Add [" << start << ", " << end << ") bit=" << BitToString(bit);
 	list.AddRange(MakeRange(start, end, bit));
 }
 
-static void RemoveLogged(RangeList& list, size_t start, size_t end, eBit bit)
+static void Remove(RangeList& list, size_t start, size_t end, eBit bit)
 {
-	TEST_STEP() << "Remove [" << start << ", " << end << ") bit=" << BitToString(bit);
 	list.RemoveRange(MakeRange(start, end, bit));
 }
 
@@ -1464,518 +1428,532 @@ static std::string RangesToString(const std::vector<Range>& ranges)
 	return text;
 }
 
-// Compares the list's ranges (in order) with the expected ones and logs both.
+// Compares as text, the failure message shows both lists.
 static void ExpectRanges(RangeList& list, const std::vector<Range>& expected)
 {
-	std::vector<Range> actual;
-	for (const auto& range : list.GetRanges())
-	{
-		actual.push_back(range);
-	}
-
-	bool same = actual.size() == expected.size();
-	for (size_t i = 0; same && i < actual.size(); ++i)
-	{
-		same = actual[i].start == expected[i].start
-			&& actual[i].end == expected[i].end
-			&& actual[i].bit == expected[i].bit;
-	}
-
-	TEST_INFO() << "Expected : " << RangesToString(expected);
-	TEST_INFO() << "Actual   : " << RangesToString(actual);
-	Harness::Check(same, "ranges match expected");
+	EXPECT_EQ(RangesToString(ToVector(list.GetRanges())), RangesToString(expected));
 }
 
 // Ranges are half-open [start, end). Overlapping bits are OR-ed together; touching ranges with
 // identical bits are merged; RemoveRange clears bits and drops ranges left with none.
-void RangeListTest()
+TEST(RangeList, AddToEmptyList)
 {
-	TEST_SUITE_BEGIN("RangeList");
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
 
-	{
-		TEST_CASE("1", "Add To Empty List");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("2", "Non-Overlapping, Out-Of-Order Insert (must end up sorted by start)");
-
-		RangeList list;
-		AddLogged(list, 30, 40, eBit_0);
-		AddLogged(list, 10, 20, eBit_1); // before the first
-		AddLogged(list, 50, 60, eBit_2); // after the last
-		AddLogged(list, 22, 28, eBit_3); // in between
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_1), MakeRange(22, 28, eBit_3), MakeRange(30, 40, eBit_0), MakeRange(50, 60, eBit_2) });
-	}
-
-	{
-		TEST_CASE("3", "Empty Range Is Ignored");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 15, 15, eBit_1); // start == end
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("4", "Adjacent Ranges (touching is not overlapping)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 20, 30, eBit_1);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 30, eBit_1) });
-	}
-
-	{
-		TEST_CASE("5a", "Overlap Left (different bit)");
-
-		RangeList list;
-		AddLogged(list, 10, 30, eBit_0);
-		AddLogged(list, 0, 20, eBit_1); // overlap = [10, 20)
-
-		ExpectRanges(list, { MakeRange(0, 10, eBit_1), MakeRange(10, 20, Or(eBit_0, eBit_1)), MakeRange(20, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("5b", "Overlap Right (different bit)");
-
-		RangeList list;
-		AddLogged(list, 10, 30, eBit_0);
-		AddLogged(list, 20, 40, eBit_1); // overlap = [20, 30)
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 30, Or(eBit_0, eBit_1)), MakeRange(30, 40, eBit_1) });
-	}
-
-	{
-		TEST_CASE("5c", "Overlap Middle (new range inside existing, different bit)");
-
-		RangeList list;
-		AddLogged(list, 0, 40, eBit_0);
-		AddLogged(list, 10, 20, eBit_1); // overlap = [10, 20)
-
-		ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(10, 20, Or(eBit_0, eBit_1)), MakeRange(20, 40, eBit_0) });
-	}
-
-	{
-		TEST_CASE("5d", "Overlap Covers Existing (new range contains existing, different bit)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 0, 40, eBit_1); // overlap = [10, 20)
-
-		ExpectRanges(list, { MakeRange(0, 10, eBit_1), MakeRange(10, 20, Or(eBit_0, eBit_1)), MakeRange(20, 40, eBit_1) });
-	}
-
-	{
-		TEST_CASE("6", "Overlap With Same Bit (merged into one range)");
-
-		RangeList list;
-		AddLogged(list, 10, 30, eBit_0);
-		AddLogged(list, 20, 40, eBit_0); // overlap = [20, 30)
-
-		ExpectRanges(list, { MakeRange(10, 40, eBit_0) });
-	}
-
-	{
-		TEST_CASE("7", "Identical Range Added Twice");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("8", "Range Spanning Multiple Existing Ranges");
-
-		RangeList list;
-		AddLogged(list, 0, 10, eBit_0);
-		AddLogged(list, 20, 30, eBit_1);
-		AddLogged(list, 40, 50, eBit_2);
-		AddLogged(list, 5, 45, eBit_3); // touches all three
-
-		ExpectRanges(list, {
-			MakeRange(0, 5, eBit_0),
-			MakeRange(5, 10, Or(eBit_0, eBit_3)),
-			MakeRange(10, 20, eBit_3),
-			MakeRange(20, 30, Or(eBit_1, eBit_3)),
-			MakeRange(30, 40, eBit_3),
-			MakeRange(40, 45, Or(eBit_2, eBit_3)),
-			MakeRange(45, 50, eBit_2) });
-	}
-
-	{
-		TEST_CASE("9a", "Merge With Left Neighbor (same bit, touching)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 20, 30, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("9b", "Merge With Right Neighbor (same bit, touching)");
-
-		RangeList list;
-		AddLogged(list, 20, 30, eBit_0);
-		AddLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("9c", "Merge With Both Neighbors At Once (3 ranges -> 1)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 30, 40, eBit_0);
-		AddLogged(list, 20, 30, eBit_0); // fills the gap exactly
-
-		ExpectRanges(list, { MakeRange(10, 40, eBit_0) });
-	}
-
-	{
-		TEST_CASE("9d", "Overlap Pieces Merge With Outer Neighbors");
-
-		RangeList list;
-		AddLogged(list, 0, 10, eBit_0);
-		AddLogged(list, 20, 30, eBit_0);
-		AddLogged(list, 5, 25, eBit_0); // overlaps both, fills the gap between them
-
-		ExpectRanges(list, { MakeRange(0, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("9e", "No Merge When Bit Differs (touching on both sides)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 30, 40, eBit_0);
-		AddLogged(list, 20, 30, eBit_1);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 30, eBit_1), MakeRange(30, 40, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10a", "Remove Exactly One Range");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, {});
-	}
-
-	{
-		TEST_CASE("10b", "Remove Left Part");
-
-		RangeList list;
-		AddLogged(list, 10, 30, eBit_0);
-		RemoveLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(20, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10c", "Remove Right Part");
-
-		RangeList list;
-		AddLogged(list, 10, 30, eBit_0);
-		RemoveLogged(list, 20, 30, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10d", "Remove Middle Part (range splits in two)");
-
-		RangeList list;
-		AddLogged(list, 0, 40, eBit_0);
-		RemoveLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(20, 40, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10e", "Remove Across Multiple Ranges (gaps are not filled)");
-
-		RangeList list;
-		AddLogged(list, 0, 10, eBit_0);
-		AddLogged(list, 20, 30, eBit_0);
-		AddLogged(list, 40, 50, eBit_0);
-		RemoveLogged(list, 5, 45, eBit_0);
-
-		ExpectRanges(list, { MakeRange(0, 5, eBit_0), MakeRange(45, 50, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10f", "Remove Where Nothing Exists (no-op)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 30, 40, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10g", "Remove Empty Range (no-op)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 15, 15, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10h", "Remove One Bit From Multi-Bit Range");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 10, 20, eBit_1); // -> eBit_0 | eBit_1
-		RemoveLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_1) });
-	}
-
-	{
-		TEST_CASE("10i", "Remove A Bit That Is Not Set (no-op)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 10, 20, eBit_1);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("10j", "Remove Partial Bit, Then Merge With Neighbor");
-
-		RangeList list;
-		AddLogged(list, 0, 10, eBit_0);
-		AddLogged(list, 10, 20, eBit_0); // merges into [0, 20) = eBit_0
-		AddLogged(list, 10, 20, eBit_1); // -> [0, 10) = eBit_0, [10, 20) = eBit_0 | eBit_1
-		RemoveLogged(list, 10, 20, eBit_1);
-
-		ExpectRanges(list, { MakeRange(0, 20, eBit_0) });
-	}
-
-	// Edge cases / invalid input. Policy: invalid input (start > end, no bit set) is ignored.
-	{
-		TEST_CASE("11a", "Remove From Empty List");
-
-		RangeList list;
-		RemoveLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, {});
-	}
-
-	{
-		TEST_CASE("11b", "Add Inverted Range (start > end)");
-
-		RangeList list;
-		AddLogged(list, 20, 10, eBit_0);
-
-		ExpectRanges(list, {});
-	}
-
-	{
-		TEST_CASE("11c", "Remove Inverted Range (start > end)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 20, 10, eBit_0);
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11d", "Remove Range Larger Than Existing (superset)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 0, 100, eBit_0);
-
-		ExpectRanges(list, {});
-	}
-
-	{
-		TEST_CASE("11e", "Remove Only Touching The Boundary (no overlap)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 0, 10, eBit_0);  // ends exactly where the range starts
-		RemoveLogged(list, 20, 30, eBit_0); // starts exactly where the range ends
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11f", "Range Starting At 0");
-
-		RangeList list;
-		AddLogged(list, 0, 10, eBit_0);
-		RemoveLogged(list, 0, 5, eBit_0);
-
-		ExpectRanges(list, { MakeRange(5, 10, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11g", "Very Large Values (near size_t max, no overflow, sorted)");
-
-		const size_t maxValue = static_cast<size_t>(-1);
-
-		RangeList list;
-		AddLogged(list, maxValue - 10, maxValue, eBit_0);
-		AddLogged(list, 0, 10, eBit_0);
-
-		ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(maxValue - 10, maxValue, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11h", "Zero Bit (no flag set)");
-
-		RangeList list;
-		AddLogged(list, 10, 20, static_cast<eBit>(0)); // adding nothing is ignored
-		AddLogged(list, 30, 40, eBit_0);
-		RemoveLogged(list, 30, 40, static_cast<eBit>(0)); // removing nothing is a no-op
-
-		ExpectRanges(list, { MakeRange(30, 40, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11i", "Add Fully Inside Existing Range With Same Bit (no split, no duplicate)");
-
-		RangeList list;
-		AddLogged(list, 0, 40, eBit_0);
-		AddLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(0, 40, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11j", "Remove One Bit Across Ranges With Different Bits");
-
-		RangeList list;
-		AddLogged(list, 0, 10, eBit_0);
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 10, 20, eBit_1); // [0,10)=eBit_0, [10,20)=eBit_0|eBit_1
-		AddLogged(list, 20, 30, eBit_1); // [20,30)=eBit_1
-		RemoveLogged(list, 5, 25, eBit_0);
-
-		// [5,10) vanishes, the remaining eBit_1 pieces merge
-		ExpectRanges(list, { MakeRange(0, 5, eBit_0), MakeRange(10, 30, eBit_1) });
-	}
-
-	{
-		TEST_CASE("11k", "Remove Then Re-Add Same Hole (should re-merge)");
-
-		RangeList list;
-		AddLogged(list, 0, 30, eBit_0);
-		RemoveLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 10, 20, eBit_0);
-
-		ExpectRanges(list, { MakeRange(0, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11l", "Remove Then Add Different Bit In The Hole");
-
-		RangeList list;
-		AddLogged(list, 0, 30, eBit_0);
-		RemoveLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 10, 20, eBit_1);
-
-		ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(10, 20, eBit_1), MakeRange(20, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11m", "Remove Middle Range, Neighbors Must Not Merge Across The Gap");
-
-		RangeList list;
-		AddLogged(list, 0, 10, eBit_0);
-		AddLogged(list, 10, 20, eBit_1);
-		AddLogged(list, 20, 30, eBit_0);
-		RemoveLogged(list, 10, 20, eBit_1);
-
-		ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(20, 30, eBit_0) });
-	}
-
-	{
-		TEST_CASE("11n", "Many Adjacent Ranges Added In Reverse Order (stress)");
-
-		RangeList list;
-		TEST_STEP() << "Add 100 ranges [i*10, (i+1)*10) bit=eBit_0, i = 99 down to 0";
-		for (int i = 99; i >= 0; --i)
-		{
-			list.AddRange(MakeRange(i * 10, (i + 1) * 10, eBit_0));
-		}
-
-		ExpectRanges(list, { MakeRange(0, 1000, eBit_0) });
-	}
-
-	// Multi-bit Range values (several flags in one Range)
-	{
-		TEST_CASE("12a", "Add Multi-Bit Range On Top Of Single Bit");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		AddLogged(list, 10, 20, Or(eBit_0, eBit_1)); // shares eBit_0, must still add eBit_1
-
-		ExpectRanges(list, { MakeRange(10, 20, Or(eBit_0, eBit_1)) });
-	}
-
-	{
-		TEST_CASE("12b", "Remove Multi-Bit Range Containing A Bit That Is Not Set");
-
-		RangeList list;
-		AddLogged(list, 10, 20, eBit_0);
-		RemoveLogged(list, 10, 20, Or(eBit_0, eBit_1)); // eBit_1 was never set, must not become set
-
-		ExpectRanges(list, {});
-	}
-
-	{
-		TEST_CASE("12c", "Add Multi-Bit Range Across Partial Overlap");
-
-		RangeList list;
-		AddLogged(list, 10, 30, eBit_0);
-		AddLogged(list, 20, 40, Or(eBit_0, eBit_1));
-
-		ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 40, Or(eBit_0, eBit_1)) });
-	}
-
-	TEST_SUITE_END();
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
 }
 
-int MAIN()
+TEST(RangeList, NonOverlappingOutOfOrderInsert)
 {
-	Log::Init(1024, Log::Enum::eMode_Print | Log::Enum::eMode_Save, Log::Enum::eLevel_Type);
+	RangeList list;
+	Add(list, 30, 40, eBit_0);
+	Add(list, 10, 20, eBit_1); // before the first
+	Add(list, 50, 60, eBit_2); // after the last
+	Add(list, 22, 28, eBit_3); // in between
 
-	ListTest();
-	StaticArrayTest();
-	DynamicArrayTest();
-	HashSetTest();
-	HashMapTest();
-	ArenaTest();
-	LinearArenaTest();
-	TLSFArenaTest();
-	VariantTest();
-	RangeListTest();
+	ExpectRanges(list, { MakeRange(10, 20, eBit_1), MakeRange(22, 28, eBit_3), MakeRange(30, 40, eBit_0), MakeRange(50, 60, eBit_2) });
+}
 
-	const int failed = Harness::Summary();
+TEST(RangeList, EmptyRangeIsIgnored)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 15, 15, eBit_1); // start == end
 
-	system("pause");
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
 
-	return failed == 0 ? 0 : 1;
+TEST(RangeList, AdjacentRanges)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 20, 30, eBit_1);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 30, eBit_1) });
+}
+
+TEST(RangeList, OverlapLeft)
+{
+	RangeList list;
+	Add(list, 10, 30, eBit_0);
+	Add(list, 0, 20, eBit_1); // overlap = [10, 20)
+
+	ExpectRanges(list, { MakeRange(0, 10, eBit_1), MakeRange(10, 20, Or(eBit_0, eBit_1)), MakeRange(20, 30, eBit_0) });
+}
+
+TEST(RangeList, OverlapRight)
+{
+	RangeList list;
+	Add(list, 10, 30, eBit_0);
+	Add(list, 20, 40, eBit_1); // overlap = [20, 30)
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 30, Or(eBit_0, eBit_1)), MakeRange(30, 40, eBit_1) });
+}
+
+TEST(RangeList, OverlapMiddle)
+{
+	RangeList list;
+	Add(list, 0, 40, eBit_0);
+	Add(list, 10, 20, eBit_1); // overlap = [10, 20)
+
+	ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(10, 20, Or(eBit_0, eBit_1)), MakeRange(20, 40, eBit_0) });
+}
+
+TEST(RangeList, OverlapCoversExisting)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 0, 40, eBit_1); // overlap = [10, 20)
+
+	ExpectRanges(list, { MakeRange(0, 10, eBit_1), MakeRange(10, 20, Or(eBit_0, eBit_1)), MakeRange(20, 40, eBit_1) });
+}
+
+TEST(RangeList, OverlapWithSameBit)
+{
+	RangeList list;
+	Add(list, 10, 30, eBit_0);
+	Add(list, 20, 40, eBit_0); // overlap = [20, 30)
+
+	ExpectRanges(list, { MakeRange(10, 40, eBit_0) });
+}
+
+TEST(RangeList, IdenticalRangeAddedTwice)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
+
+TEST(RangeList, RangeSpanningMultipleExistingRanges)
+{
+	RangeList list;
+	Add(list, 0, 10, eBit_0);
+	Add(list, 20, 30, eBit_1);
+	Add(list, 40, 50, eBit_2);
+	Add(list, 5, 45, eBit_3); // touches all three
+
+	ExpectRanges(list, {
+		MakeRange(0, 5, eBit_0),
+		MakeRange(5, 10, Or(eBit_0, eBit_3)),
+		MakeRange(10, 20, eBit_3),
+		MakeRange(20, 30, Or(eBit_1, eBit_3)),
+		MakeRange(30, 40, eBit_3),
+		MakeRange(40, 45, Or(eBit_2, eBit_3)),
+		MakeRange(45, 50, eBit_2) });
+}
+
+TEST(RangeList, MergeWithLeftNeighbor)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 20, 30, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 30, eBit_0) });
+}
+
+TEST(RangeList, MergeWithRightNeighbor)
+{
+	RangeList list;
+	Add(list, 20, 30, eBit_0);
+	Add(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 30, eBit_0) });
+}
+
+TEST(RangeList, MergeWithBothNeighborsAtOnce)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 30, 40, eBit_0);
+	Add(list, 20, 30, eBit_0); // fills the gap exactly
+
+	ExpectRanges(list, { MakeRange(10, 40, eBit_0) });
+}
+
+TEST(RangeList, OverlapPiecesMergeWithOuterNeighbors)
+{
+	RangeList list;
+	Add(list, 0, 10, eBit_0);
+	Add(list, 20, 30, eBit_0);
+	Add(list, 5, 25, eBit_0); // overlaps both, fills the gap between them
+
+	ExpectRanges(list, { MakeRange(0, 30, eBit_0) });
+}
+
+TEST(RangeList, NoMergeWhenBitDiffers)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 30, 40, eBit_0);
+	Add(list, 20, 30, eBit_1);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 30, eBit_1), MakeRange(30, 40, eBit_0) });
+}
+
+TEST(RangeList, RemoveExactlyOneRange)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, {});
+}
+
+TEST(RangeList, RemoveLeftPart)
+{
+	RangeList list;
+	Add(list, 10, 30, eBit_0);
+	Remove(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, { MakeRange(20, 30, eBit_0) });
+}
+
+TEST(RangeList, RemoveRightPart)
+{
+	RangeList list;
+	Add(list, 10, 30, eBit_0);
+	Remove(list, 20, 30, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
+
+TEST(RangeList, RemoveMiddlePart)
+{
+	RangeList list;
+	Add(list, 0, 40, eBit_0);
+	Remove(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(20, 40, eBit_0) });
+}
+
+TEST(RangeList, RemoveAcrossMultipleRanges)
+{
+	RangeList list;
+	Add(list, 0, 10, eBit_0);
+	Add(list, 20, 30, eBit_0);
+	Add(list, 40, 50, eBit_0);
+	Remove(list, 5, 45, eBit_0);
+
+	ExpectRanges(list, { MakeRange(0, 5, eBit_0), MakeRange(45, 50, eBit_0) });
+}
+
+TEST(RangeList, RemoveWhereNothingExists)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 30, 40, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
+
+TEST(RangeList, RemoveEmptyRange)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 15, 15, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
+
+TEST(RangeList, RemoveOneBitFromMultiBitRange)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 10, 20, eBit_1); // -> eBit_0 | eBit_1
+	Remove(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_1) });
+}
+
+TEST(RangeList, RemoveABitThatIsNotSet)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 10, 20, eBit_1);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
+
+TEST(RangeList, RemovePartialBitThenMergeWithNeighbor)
+{
+	RangeList list;
+	Add(list, 0, 10, eBit_0);
+	Add(list, 10, 20, eBit_0); // merges into [0, 20) = eBit_0
+	Add(list, 10, 20, eBit_1); // -> [0, 10) = eBit_0, [10, 20) = eBit_0 | eBit_1
+	Remove(list, 10, 20, eBit_1);
+
+	ExpectRanges(list, { MakeRange(0, 20, eBit_0) });
+}
+
+// Edge cases / invalid input. Policy: invalid input (start > end, no bit set) is ignored.
+TEST(RangeList, RemoveFromEmptyList)
+{
+	RangeList list;
+	Remove(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, {});
+}
+
+TEST(RangeList, AddInvertedRange)
+{
+	RangeList list;
+	Add(list, 20, 10, eBit_0);
+
+	ExpectRanges(list, {});
+}
+
+TEST(RangeList, RemoveInvertedRange)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 20, 10, eBit_0);
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
+
+TEST(RangeList, RemoveRangeLargerThanExisting)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 0, 100, eBit_0);
+
+	ExpectRanges(list, {});
+}
+
+TEST(RangeList, RemoveOnlyTouchingTheBoundary)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 0, 10, eBit_0);  // ends exactly where the range starts
+	Remove(list, 20, 30, eBit_0); // starts exactly where the range ends
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0) });
+}
+
+TEST(RangeList, RangeStartingAt0)
+{
+	RangeList list;
+	Add(list, 0, 10, eBit_0);
+	Remove(list, 0, 5, eBit_0);
+
+	ExpectRanges(list, { MakeRange(5, 10, eBit_0) });
+}
+
+TEST(RangeList, VeryLargeValues)
+{
+	const size_t maxValue = static_cast<size_t>(-1);
+
+	RangeList list;
+	Add(list, maxValue - 10, maxValue, eBit_0);
+	Add(list, 0, 10, eBit_0);
+
+	ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(maxValue - 10, maxValue, eBit_0) });
+}
+
+TEST(RangeList, ZeroBit)
+{
+	RangeList list;
+	Add(list, 10, 20, static_cast<eBit>(0)); // adding nothing is ignored
+	Add(list, 30, 40, eBit_0);
+	Remove(list, 30, 40, static_cast<eBit>(0)); // removing nothing is a no-op
+
+	ExpectRanges(list, { MakeRange(30, 40, eBit_0) });
+}
+
+TEST(RangeList, AddFullyInsideExistingRangeWithSameBit)
+{
+	RangeList list;
+	Add(list, 0, 40, eBit_0);
+	Add(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, { MakeRange(0, 40, eBit_0) });
+}
+
+TEST(RangeList, RemoveOneBitAcrossRangesWithDifferentBits)
+{
+	RangeList list;
+	Add(list, 0, 10, eBit_0);
+	Add(list, 10, 20, eBit_0);
+	Add(list, 10, 20, eBit_1); // [0,10)=eBit_0, [10,20)=eBit_0|eBit_1
+	Add(list, 20, 30, eBit_1); // [20,30)=eBit_1
+	Remove(list, 5, 25, eBit_0);
+
+	// [5,10) vanishes, the remaining eBit_1 pieces merge
+	ExpectRanges(list, { MakeRange(0, 5, eBit_0), MakeRange(10, 30, eBit_1) });
+}
+
+TEST(RangeList, RemoveThenReAddSameHole)
+{
+	RangeList list;
+	Add(list, 0, 30, eBit_0);
+	Remove(list, 10, 20, eBit_0);
+	Add(list, 10, 20, eBit_0);
+
+	ExpectRanges(list, { MakeRange(0, 30, eBit_0) });
+}
+
+TEST(RangeList, RemoveThenAddDifferentBitInTheHole)
+{
+	RangeList list;
+	Add(list, 0, 30, eBit_0);
+	Remove(list, 10, 20, eBit_0);
+	Add(list, 10, 20, eBit_1);
+
+	ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(10, 20, eBit_1), MakeRange(20, 30, eBit_0) });
+}
+
+TEST(RangeList, RemoveMiddleRangeNeighborsMustNotMergeAcrossTheGap)
+{
+	RangeList list;
+	Add(list, 0, 10, eBit_0);
+	Add(list, 10, 20, eBit_1);
+	Add(list, 20, 30, eBit_0);
+	Remove(list, 10, 20, eBit_1);
+
+	ExpectRanges(list, { MakeRange(0, 10, eBit_0), MakeRange(20, 30, eBit_0) });
+}
+
+TEST(RangeList, ManyAdjacentRangesAddedInReverseOrder)
+{
+	RangeList list;
+	// Add 100 ranges [i*10, (i+1)*10) bit=eBit_0, i = 99 down to 0
+	for (int i = 99; i >= 0; --i)
+	{
+		list.AddRange(MakeRange(i * 10, (i + 1) * 10, eBit_0));
+	}
+
+	ExpectRanges(list, { MakeRange(0, 1000, eBit_0) });
+}
+
+// Multi-bit Range values (several flags in one Range)
+TEST(RangeList, AddMultiBitRangeOnTopOfSingleBit)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Add(list, 10, 20, Or(eBit_0, eBit_1)); // shares eBit_0, must still add eBit_1
+
+	ExpectRanges(list, { MakeRange(10, 20, Or(eBit_0, eBit_1)) });
+}
+
+TEST(RangeList, RemoveMultiBitRangeContainingABitThatIsNotSet)
+{
+	RangeList list;
+	Add(list, 10, 20, eBit_0);
+	Remove(list, 10, 20, Or(eBit_0, eBit_1)); // eBit_1 was never set, must not become set
+
+	ExpectRanges(list, {});
+}
+
+TEST(RangeList, AddMultiBitRangeAcrossPartialOverlap)
+{
+	RangeList list;
+	Add(list, 10, 30, eBit_0);
+	Add(list, 20, 40, Or(eBit_0, eBit_1));
+
+	ExpectRanges(list, { MakeRange(10, 20, eBit_0), MakeRange(20, 40, Or(eBit_0, eBit_1)) });
+}
+
+static int Twice(int value)
+{
+	return value * 2;
+}
+
+TEST(Function, Empty)
+{
+	wtr::Function<int(int)> function;
+	EXPECT_FALSE(function);
+
+	wtr::Function<int(int)> null = nullptr;
+	EXPECT_FALSE(null);
+
+	function = Twice;
+	EXPECT_TRUE(function);
+
+	function = nullptr;
+	EXPECT_FALSE(function);
+}
+
+TEST(Function, Call)
+{
+	wtr::Function<int(int)> pointer = Twice;
+	EXPECT_EQ(pointer(21), 42);
+
+	int total = 0;
+	wtr::Function<void(int&, int)> add = [&total](int& last, int value)
+	{
+		total += value;
+		last = value;
+	};
+
+	int last = 0;
+	add(last, 3);
+	add(last, 4);
+	EXPECT_EQ(total, 7);
+	EXPECT_EQ(last, 4);
+}
+
+TEST(Function, Move)
+{
+	wtr::Function<int(int)> source = Twice;
+
+	wtr::Function<int(int)> moved = std::move(source);
+	EXPECT_FALSE(source);
+	ASSERT_TRUE(moved);
+	EXPECT_EQ(moved(2), 4);
+
+	wtr::Function<int(int)> assigned = [](int value) { return value; };
+	assigned = std::move(moved);
+	EXPECT_FALSE(moved);
+	ASSERT_TRUE(assigned);
+	EXPECT_EQ(assigned(3), 6);
+}
+
+TEST(Function, MoveOnlyCapture)
+{
+	wtr::Function<int()> function = [value = std::make_unique<int>(5)]() { return *value; };
+	EXPECT_EQ(function(), 5);
+
+	wtr::Function<int()> moved = std::move(function);
+	ASSERT_TRUE(moved);
+	EXPECT_EQ(moved(), 5);
+}
+
+TEST(Function, NullFunctionPointerStaysEmpty)
+{
+	int (*pointer)(int) = nullptr;
+
+	wtr::Function<int(int)> function(pointer);
+	EXPECT_FALSE(function);
+}
+
+TEST(Function, DestructionCount)
+{
+	const int aliveBefore = TrackedObject::s_alive;
+
+	{
+		wtr::Function<int()> function = [object = TrackedObject(1)]() { return object.m_id; };
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
+
+		// The move destroys the callable of the source
+		wtr::Function<int()> moved = std::move(function);
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
+
+		// The assignment destroys the previous callable
+		wtr::Function<int()> assigned = [object = TrackedObject(2)]() { return object.m_id; };
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 2);
+		assigned = std::move(moved);
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
+		EXPECT_EQ(assigned(), 1);
+
+		assigned.Reset();
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore);
+
+		assigned = [object = TrackedObject(3)]() { return object.m_id; };
+		EXPECT_EQ(TrackedObject::s_alive, aliveBefore + 1);
+	}
+
+	EXPECT_EQ(TrackedObject::s_alive, aliveBefore);
 }
