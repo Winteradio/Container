@@ -43,7 +43,7 @@ namespace wtr
 		struct Slot
 		{
 			Data data;
-			int16_t psl;
+			int32_t psl;
 
 			Slot()
 				: data{}
@@ -63,7 +63,7 @@ namespace wtr
 			}
 
 			template<typename... Args>
-			Slot(const int16_t psl, Args&&... args)
+			Slot(const int32_t psl, Args&&... args)
 				: data{ std::forward<Args>(args)... }
 				, psl(psl)
 			{}
@@ -112,6 +112,7 @@ namespace wtr
 			BaseIterator(ContainerType& refTable, const size_t index, const bool begin = false)
 				: m_table(&refTable)
 				, m_index(index)
+				, m_pending(false)
 			{
 				if (begin)
 				{
@@ -130,12 +131,15 @@ namespace wtr
 			BaseIterator(const BaseIterator<ConstOther, Reverse>& other)
 				: m_table(other.m_table)
 				, m_index(other.m_index)
+				, m_pending(other.m_pending)
 			{}
 
 			~BaseIterator() = default;
 
 			BaseIterator& operator++()
 			{
+				Resolve();
+
 				if constexpr (Reverse)
 				{
 					m_index = FindLowerIndex(m_index - 1);
@@ -150,6 +154,8 @@ namespace wtr
 
 			BaseIterator& operator--()
 			{
+				Resolve();
+
 				if constexpr (Reverse)
 				{
 					m_index = FindUpperIndex(m_index + 1);
@@ -178,6 +184,9 @@ namespace wtr
 
 			bool operator==(const BaseIterator& other) const
 			{
+				Resolve();
+				other.Resolve();
+
 				return m_table == other.m_table && m_index == other.m_index;
 			}
 
@@ -193,6 +202,8 @@ namespace wtr
 
 			ElementType& operator*() const
 			{
+				Resolve();
+
 				if constexpr (Reverse)
 				{
 					assert(m_index > 0 && "Invalid the static array's reverse iterator's index is end");
@@ -206,7 +217,17 @@ namespace wtr
 			}
 
 		private :
-			size_t FindUpperIndex(const size_t startIndex)
+			// The iterator returned by Erase looks for the next element when it is first used
+			void Resolve() const
+			{
+				if (m_pending)
+				{
+					m_index = FindUpperIndex(m_index);
+					m_pending = false;
+				}
+			}
+
+			size_t FindUpperIndex(const size_t startIndex) const
 			{
 				const size_t endIndex = m_table->MaxSize();
 				size_t index = startIndex;
@@ -228,7 +249,7 @@ namespace wtr
 				return index;
 			}
 
-			size_t FindLowerIndex(const size_t startIndex)
+			size_t FindLowerIndex(const size_t startIndex) const
 			{
 				const size_t endIndex = m_table->MaxSize();
 				size_t index = startIndex;
@@ -257,7 +278,8 @@ namespace wtr
 			friend class HashTable;
 
 			ContainerType* m_table;
-			size_t m_index;
+			mutable size_t m_index;
+			mutable bool m_pending;
 		};
 
 		static constexpr bool IsSet = std::is_same_v<Key, Data>;
@@ -369,18 +391,20 @@ namespace wtr
 			return m_count == 0;
 		}
 
+		// Keep the given number of elements without another rehash
 		void Reserve(const size_t newCapacity)
 		{
-			if (newCapacity > m_slotList.Size())
+			if (newCapacity > MaxSize() * LOAD_FACTOR)
 			{
-				Rehash(newCapacity);
+				Rehash(FindCapacity(0, newCapacity));
 			}
 		}
 
+		// The number of slots is rounded up to a power of two that holds the current elements
 		void Rehash(const size_t newSize)
 		{
 			DynamicArray<Slot, Allocator> newSlotList;
-			newSlotList.Resize(newSize);
+			newSlotList.Resize(FindCapacity(newSize, m_count));
 
 			for (auto& slot : m_slotList)
 			{
@@ -390,30 +414,7 @@ namespace wtr
 				}
 
 				slot.psl = 0;
-				size_t index = Hasher()(Selector()(slot.data)) % newSlotList.Size();
-
-				while (true)
-				{
-					auto& oldSlot = newSlotList[index];
-					if (oldSlot.psl == -1)
-					{
-						oldSlot = std::move(slot);
-						break;
-					}
-
-					if (Selector()(slot.data) == Selector()(oldSlot.data))
-					{
-						break;
-					}
-
-					if (slot.psl > oldSlot.psl)
-					{
-						std::swap(slot, oldSlot);
-					}
-
-					index = (index + 1) % newSlotList.Size();
-					slot.psl++;
-				}
+				PlaceSlot(newSlotList, slot, Hasher()(Selector()(slot.data)) & (newSlotList.Size() - 1));
 			}
 
 			m_slotList = std::move(newSlotList);
@@ -442,86 +443,57 @@ namespace wtr
 	public :
 		std::pair<Iterator, bool> Insert(const Data& data)
 		{
-			auto itr = Find(Selector()(data));
-			if (itr != End())
+			const size_t hash = Hasher()(Selector()(data));
+
+			size_t index = 0;
+			size_t psl = 0;
+			if (FindSlot(Selector()(data), hash, index, psl))
 			{
-				return std::make_pair(itr, false);
+				return std::make_pair(Iterator(*this, index), false);
 			}
-			else
-			{
-				return Emplace(data);
-			}
+
+			Slot newSlot(static_cast<int32_t>(psl), data);
+			return std::make_pair(InsertSlot(newSlot, hash, index), true);
 		}
 
 		template<typename... Args>
 		std::pair<Iterator, bool> Emplace(Args&&... args)
 		{
-			if (m_count>= MaxSize() * LOAD_FACTOR)
-			{
-				Rehash(m_count == 0 ? 4 : MaxSize() * 2);
-			}
-
 			Slot newSlot(0, std::forward<Args>(args)...);
-			size_t index = Hasher()(Selector()(newSlot.data)) % MaxSize();
+			const size_t hash = Hasher()(Selector()(newSlot.data));
 
-			size_t firstIndex = MaxSize();
-			bool firstEmplaced = false;
-
-			while (true)
+			size_t index = 0;
+			size_t psl = 0;
+			if (FindSlot(Selector()(newSlot.data), hash, index, psl))
 			{
-				auto& oldSlot = m_slotList[index];
-				if (oldSlot.psl == -1)
-				{
-					oldSlot = std::move(newSlot);
-					m_count++;
-
-					firstIndex = firstIndex == MaxSize() ? index : firstIndex;
-					firstEmplaced = true;
-
-					break;
-				}
-
-				if (!firstEmplaced && Selector()(newSlot.data) == Selector()(oldSlot.data))
-				{
-					firstIndex = index;
-
-					break;
-				}
-
-				if (newSlot.psl > oldSlot.psl)
-				{
-					std::swap(newSlot, oldSlot);
-
-					firstIndex = firstIndex == MaxSize() ? index : firstIndex;
-					firstEmplaced = true;
-				}
-
-				index = (index + 1) % MaxSize();
-				newSlot.psl++;
+				return std::make_pair(Iterator(*this, index), false);
 			}
 
-			return std::make_pair(Iterator(*this, firstIndex), firstEmplaced);
+			newSlot.psl = static_cast<int32_t>(psl);
+			return std::make_pair(InsertSlot(newSlot, hash, index), true);
 		}
 
 		Iterator Erase(const Key& key)
 		{
-			auto itr = Find(key);
-			if (itr != End())
-			{
-				return Erase(itr);
-			}
-			else
+			const size_t index = FindIndex(key);
+			if (index == MaxSize())
 			{
 				return End();
 			}
+
+			return EraseSlot(index);
 		}
 
 		Iterator Erase(ConstIterator pos)
 		{
-			auto first = pos;
-			auto last = pos;
-			++last;
-			return Erase(first, last);
+			pos.Resolve();
+
+			if (this != pos.m_table || pos.m_index >= MaxSize() || m_slotList[pos.m_index].psl == -1)
+			{
+				return End();
+			}
+
+			return EraseSlot(pos.m_index);
 		}
 
 		Iterator Erase(ConstIterator first, ConstIterator last)
@@ -530,6 +502,9 @@ namespace wtr
 			{
 				return End();
 			}
+
+			first.Resolve();
+			last.Resolve();
 
 			if (first == last)
 			{
@@ -635,42 +610,133 @@ namespace wtr
 		ConstReverseIterator rBegin() const { return ConstReverseIterator(*this, MaxSize(), true); }
 		ConstReverseIterator rEnd() const { return ConstReverseIterator(*this, 0); }
 
-	private :
-		size_t FindIndex(const Key& key) const
+	protected :
+		// Return true with the index of the key, otherwise the index and the psl are where the key must be inserted
+		bool FindSlot(const Key& key, const size_t hash, size_t& index, size_t& psl) const
 		{
-			const size_t endIndex = MaxSize();
-
-			if (Empty())
+			if (0 == MaxSize())
 			{
-				return endIndex;
+				index = 0;
+				psl = 0;
+
+				return false;
 			}
 
-			size_t index = Hasher()(key) % endIndex;
-			size_t psl = 0;
+			const size_t mask = MaxSize() - 1;
+			const Slot* slotList = m_slotList.Data();
+
+			size_t nowIndex = hash & mask;
+			size_t nowPsl = 0;
+			bool found = false;
 
 			while (true)
 			{
-				auto& slot = m_slotList[index];
-				if (slot.psl == -1 || psl > static_cast<size_t>(slot.psl))
+				const Slot& slot = slotList[nowIndex];
+				if (slot.psl == -1 || nowPsl > static_cast<size_t>(slot.psl))
 				{
-					return endIndex;
+					break;
 				}
 
 				if (Comparer()(key, Selector()(slot.data)))
 				{
-					return index;
+					found = true;
+					break;
 				}
 
-				index = (index + 1) % endIndex;
-				psl++;
-
-				if (psl > endIndex)
-				{
-					return endIndex;
-				}
+				nowIndex = (nowIndex + 1) & mask;
+				nowPsl++;
 			}
 
-			return endIndex;
+			index = nowIndex;
+			psl = nowPsl;
+
+			return found;
+		}
+
+		// Insert the new key at the position from FindSlot
+		Iterator InsertSlot(Slot& newSlot, const size_t hash, size_t index)
+		{
+			if (m_count >= MaxSize() * LOAD_FACTOR)
+			{
+				Rehash(MaxSize() * 2);
+
+				size_t psl = 0;
+				FindSlot(Selector()(newSlot.data), hash, index, psl);
+				newSlot.psl = static_cast<int32_t>(psl);
+			}
+
+			PlaceSlot(m_slotList, newSlot, index);
+			m_count++;
+
+			return Iterator(*this, index);
+		}
+
+	private :
+		size_t FindIndex(const Key& key) const
+		{
+			if (Empty())
+			{
+				return MaxSize();
+			}
+
+			size_t index = 0;
+			size_t psl = 0;
+			return FindSlot(key, Hasher()(key), index, psl) ? index : MaxSize();
+		}
+
+		static size_t FindCapacity(const size_t slotCount, const size_t dataCount)
+		{
+			size_t capacity = 4;
+			while ((capacity < slotCount || capacity * LOAD_FACTOR < dataCount) && capacity <= SIZE_MAX / 2)
+			{
+				capacity *= 2;
+			}
+
+			return capacity;
+		}
+
+		static void PlaceSlot(DynamicArray<Slot, Allocator>& slotList, Slot& newSlot, size_t index)
+		{
+			const size_t mask = slotList.Size() - 1;
+
+			while (slotList[index].psl != -1)
+			{
+				if (newSlot.psl > slotList[index].psl)
+				{
+					std::swap(newSlot, slotList[index]);
+				}
+
+				index = (index + 1) & mask;
+				newSlot.psl++;
+			}
+
+			slotList[index] = std::move(newSlot);
+		}
+
+		Iterator EraseSlot(const size_t erasedIndex)
+		{
+			const size_t mask = MaxSize() - 1;
+			size_t index = erasedIndex;
+			size_t nextIndex = (index + 1) & mask;
+
+			while (m_slotList[nextIndex].psl > 0)
+			{
+				m_slotList[index] = std::move(m_slotList[nextIndex]);
+				m_slotList[index].psl--;
+
+				index = nextIndex;
+				nextIndex = (nextIndex + 1) & mask;
+			}
+
+			// Release what the last slot holds, it is not overwritten until a later insert
+			m_slotList[index].data = Data{};
+			m_slotList[index].psl = -1;
+			m_count--;
+
+			Iterator next(*this, erasedIndex);
+			next.m_pending = true;
+
+			return next;
 		}
 
 	private :
