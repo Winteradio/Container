@@ -928,6 +928,51 @@ TEST(HashMap, RehashUsesTheStoredHash)
 	EXPECT_EQ(sizeof(wtr::HashMap<uint64_t, uint64_t>::Slot), 24u);
 }
 
+struct TreeNode
+{
+	int value = 0;
+	wtr::HashMap<std::string, TreeNode> children;
+};
+
+TEST(HashMap, ValueOfTheIncompleteType)
+{
+	TreeNode root;
+	root.children["a"].children["b"].value = 3;
+
+	const TreeNode copied = root;
+	EXPECT_EQ(copied.children.At("a").children.At("b").value, 3);
+}
+
+TEST(HashSet, ElementWithItsOwnOperatorNew)
+{
+	struct Element
+	{
+		int value;
+
+		static void* operator new(const size_t size) { return ::operator new(size); }
+		static void operator delete(void* pointer) { ::operator delete(pointer); }
+
+		bool operator==(const Element& other) const { return value == other.value; }
+	};
+
+	struct ElementHasher
+	{
+		size_t operator()(const Element& element) const { return std::hash<int>()(element.value); }
+	};
+
+	wtr::HashSet<Element, ElementHasher> set;
+	for (int i = 0; i < 100; ++i)
+	{
+		set.Insert(Element{ i });
+	}
+
+	EXPECT_EQ(set.Size(), 100u);
+	EXPECT_TRUE(set.Contains(Element{ 99 }));
+
+	// The hash does not fit in the padding, so the slot does not grow
+	EXPECT_EQ(sizeof(wtr::HashSet<Element, ElementHasher>::Slot), 8u);
+}
+
 TEST(HashMap, ReverseIterator)
 {
 	wtr::HashMap<int, int> map;

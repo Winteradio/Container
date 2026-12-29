@@ -35,12 +35,16 @@ namespace wtr
 	template<bool StoreHash>
 	struct SlotState
 	{
+		static constexpr bool STORE_HASH = false;
+
 		int32_t psl = -1;
 	};
 
 	template<>
 	struct SlotState<true>
 	{
+		static constexpr bool STORE_HASH = true;
+
 		int32_t psl = -1;
 		uint32_t hash = 0;
 	};
@@ -53,13 +57,11 @@ namespace wtr
 	class HashTable
 	{
 	public:
-		// Store the lower 32 bits of the hash only when they fit in the padding of the slot
-		static constexpr bool STORE_HASH = alignof(Data) >= sizeof(SlotState<true>) && !std::is_scalar_v<Key>;
-
 		// The data exists only while the psl is not -1, an empty slot does not construct it
-		struct Slot : SlotState<STORE_HASH>
+		// It stores the lower 32 bits of the hash only when they fit in the padding
+		struct Slot : SlotState<alignof(Data) >= sizeof(SlotState<true>) && !std::is_scalar_v<Key>>
 		{
-			using State = SlotState<STORE_HASH>;
+			using State = typename Slot::SlotState;
 			using State::psl;
 
 			union
@@ -142,7 +144,7 @@ namespace wtr
 			{
 				if (other.psl != -1)
 				{
-					new (&data) Data(other.data);
+					::new (&data) Data(other.data);
 					State::operator=(other);
 				}
 			}
@@ -151,7 +153,7 @@ namespace wtr
 			{
 				if (other.psl != -1)
 				{
-					new (&data) Data(std::move(other.data));
+					::new (&data) Data(std::move(other.data));
 					State::operator=(other);
 
 					other.Clear();
@@ -709,7 +711,7 @@ namespace wtr
 				newSlot.psl = static_cast<int32_t>(psl);
 			}
 
-			if constexpr (STORE_HASH)
+			if constexpr (Slot::STORE_HASH)
 			{
 				newSlot.hash = static_cast<uint32_t>(hash);
 			}
@@ -735,7 +737,7 @@ namespace wtr
 
 		static size_t FindHomeIndex(const Slot& slot, const size_t mask)
 		{
-			if constexpr (STORE_HASH)
+			if constexpr (Slot::STORE_HASH)
 			{
 				if (mask <= UINT32_MAX)
 				{
