@@ -240,7 +240,7 @@ namespace wtr
 				Set(_value);
 			}
 
-			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value && !std::is_lvalue_reference<T>::value, void>::Type>
+			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value && !std::is_lvalue_reference<T>::value && !std::is_const<T>::value, void>::Type>
 			Variant(T&& _value)
 				: m_nCurrentIndex(-1)
 			{
@@ -275,7 +275,7 @@ namespace wtr
 				return *this;
 			}
 
-			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value && !std::is_lvalue_reference<T>::value, void>::Type>
+			template<typename T, typename = typename EnableIf<!IsSame<T, Variant>::Value && !std::is_lvalue_reference<T>::value && !std::is_const<T>::value, void>::Type>
 			Variant& operator=(T&& _value)
 			{
 				Set(std::move(_value));
@@ -316,7 +316,7 @@ namespace wtr
 				}
 			}
 
-			template<typename T>
+			template<typename T, typename = typename EnableIf<!std::is_lvalue_reference<T>::value && !std::is_const<T>::value, void>::Type>
 			void Set(T&& _value)
 			{
 				constexpr int index = util::IndexOf<T, Args...>();

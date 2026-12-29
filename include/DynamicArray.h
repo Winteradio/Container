@@ -599,6 +599,11 @@ namespace wtr
 		Iterator Insert(ConstIterator pos, const std::initializer_list<T>& initList)
 		{
 			const size_t offset = initList.size();
+			if (0 == offset)
+			{
+				return Iterator(*this, pos.m_index);
+			}
+
 			const size_t newSize = m_size + offset;
 			Resize(newSize);
 

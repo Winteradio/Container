@@ -425,6 +425,14 @@ TEST(DynamicArray, InsertRangeKeepsElements)
 	EXPECT_TRUE(empty.Empty());
 }
 
+TEST(DynamicArray, InsertEmptyListKeepsElements)
+{
+	wtr::DynamicArray<std::string> arr = { "first", "second", "third" };
+
+	arr.Insert(++arr.begin(), std::initializer_list<std::string>{});
+	EXPECT_EQ(ToVector(arr), (std::vector<std::string>{ "first", "second", "third" }));
+}
+
 TEST(DynamicArray, OverAlignedElement)
 {
 	wtr::DynamicArray<OverAligned> arr;
@@ -1205,6 +1213,28 @@ TEST(Variant, LvalueIsCopied)
 	assigned = text;
 	EXPECT_EQ(text, expected);
 	EXPECT_EQ(assigned.Get<std::string>(), expected);
+}
+
+TEST(Variant, ConstRvalueIsCopied)
+{
+	const std::string text = "text";
+	const wtr::Variant<int, std::string> source(text);
+
+	wtr::Variant<int, std::string> fromVariant(std::move(source));
+	EXPECT_TRUE(fromVariant.Is<std::string>());
+
+	wtr::Variant<int, std::string> fromValue(std::move(text));
+	EXPECT_TRUE(fromValue.Is<std::string>());
+}
+
+TEST(Variant, SetLvalue)
+{
+	std::string text = "text";
+
+	wtr::Variant<int, std::string> var;
+	var.Set(text);
+	EXPECT_EQ(var.Get<std::string>(), "text");
+	EXPECT_EQ(text, "text");
 }
 
 TEST(Variant, BaseType)
