@@ -8,7 +8,7 @@ Provides `DynamicArray`, `StaticArray`, `List`, `HashMap`, `HashSet`, and `Varia
 |---|---|
 | **Period** | 2023 – 2026 |
 | **Tech** | C++17, CMake |
-| **Result** | 1M integer keys (Debug build): 430 ms insert and 216 ms lookup, vs 743 ms and 274 ms for `std::unordered_map`. |
+| **Result** | 1M integer keys (Release build): 133 ms insert and 43 ms lookup, vs 324 ms and 86 ms for `std::unordered_map`. |
 | **Details** | [Portfolio page](https://winteradio.github.io/en/container.html) |
 
 ## Design
@@ -19,6 +19,8 @@ Provides `DynamicArray`, `StaticArray`, `List`, `HashMap`, `HashSet`, and `Varia
 - Insertion swaps with an entry that is closer to its home slot
 - Deletion shifts the following entries back, so no tombstones are left
 - The table doubles its capacity at a 70% load factor
+- Empty slots do not construct the key and value
+- Slots keep the hash when it fits in the padding, so a rehash does not compute it again
 
 ### Arena
 
@@ -90,6 +92,26 @@ The tests are in `demofile` and build as `ContainerDemo`.
 |---|---|
 | `-DCMAKE_BUILD_TYPE=Release` | Release build on Linux |
 | `-DCONTAINER_DEMO_FILE=OFF` | Skip the tests and the googletest download |
+
+## Performance
+
+Average time per operation in ns, lower is better.
+
+| Data | Operation | `std::unordered_map` | `wtr::HashMap` | `tsl::robin_map` |
+|---|---|---|---|---|
+| 1M integer keys | Insert | 324 | 133 | 105 |
+| | Find | 86 | 43 | 41 |
+| | Erase | 248 | 73 | 71 |
+| 100K string keys, about 24 characters | Insert | 426 | 332 | 301 |
+| | Find | 300 | 210 | 228 |
+| | Erase | 510 | 327 | 356 |
+| 100K values of 256 bytes | Insert | 342 | 505 | 438 |
+| | Find | 53 | 44 | 39 |
+| | Erase | 178 | 82 | 83 |
+
+- Keys and values are 8 bytes unless noted
+- Ryzen 7 260, MSVC Release, `tsl::robin_map` 1.2.1, average of 100 runs without outliers (1.5 IQR)
+- `std::unordered_map` inserts keys or values of 256 bytes or more faster and uses less memory for them. Store a pointer to large data instead
 
 ## Limits
 
