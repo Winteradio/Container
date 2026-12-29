@@ -625,7 +625,6 @@ namespace wtr
 			const size_t mask = MaxSize() - 1;
 			const Slot* slotList = m_slotList.Data();
 
-			// Probe with the local variables, writing to the references on every step is slower
 			size_t nowIndex = hash & mask;
 			size_t nowPsl = 0;
 			bool found = false;
