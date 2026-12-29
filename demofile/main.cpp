@@ -774,6 +774,23 @@ TEST(Arena, Alignment16)
 	}
 }
 
+TEST(Arena, HugeRequestFails)
+{
+	wtr::Arena arena;
+	EXPECT_EQ(arena.allocate(SIZE_MAX), nullptr);
+	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 8), nullptr);
+	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 64), nullptr);
+}
+
+TEST(LinearArena, HugeRequestFails)
+{
+	wtr::LinearArena arena;
+	EXPECT_NE(arena.allocate(64), nullptr);
+	EXPECT_EQ(arena.allocate(SIZE_MAX), nullptr);
+	EXPECT_EQ(arena.allocate(SIZE_MAX - 63, 8), nullptr);
+	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 64), nullptr);
+}
+
 // Consecutive allocate<T>() calls land in the same page at increasing addresses,
 // since this is a pure bump pointer, not a free-list allocator.
 TEST(LinearArena, BasicBumpAllocation)
@@ -951,6 +968,17 @@ TEST(TLSFArena, DoubleDeallocateIsIgnored)
 	arena.deallocate(c);
 	EXPECT_TRUE(arena.IsEmpty());
 	EXPECT_NE(arena.allocate(1024).index, wtr::TLSFArena::NULL_INDEX);
+}
+
+TEST(TLSFArena, HugeArenaDoesNotOverflow)
+{
+	wtr::TLSFArena arena;
+	arena.Init(SIZE_MAX);
+	EXPECT_EQ(arena.allocate(SIZE_MAX - 3, 8).index, wtr::TLSFArena::NULL_INDEX);
+
+	const size_t size = wtr::TLSFArena::MAX_SIZE;
+	arena.Init(size);
+	EXPECT_EQ(arena.allocate(size - 3, size).size, size);
 }
 
 TEST(TLSFArena, InitAndSingleAllocate)

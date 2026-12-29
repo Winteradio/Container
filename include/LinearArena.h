@@ -116,6 +116,11 @@ namespace wtr
 				return nullptr;
 			}
 
+			if (objectSize > SIZE_MAX - alignSize - alignof(Page) - sizeof(Page))
+			{
+				return nullptr;
+			}
+
 			Page* fitPage = GetPage(objectSize, alignSize);
 			if (fitPage == &m_end)
 			{
@@ -191,7 +196,7 @@ namespace wtr
 			{
 				size_t paddingSize = GetPadding(*current, alignSize);
 				size_t totalSize = objectSize + paddingSize;
-				if (!current->isFull() && current->offset + totalSize <= current->size)
+				if (!current->isFull() && totalSize <= current->size - current->offset)
 				{
 					fitPage = current;
 					break;

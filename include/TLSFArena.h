@@ -93,7 +93,8 @@ namespace wtr
 	public :
 		void Init(const size_t totalSize)
 		{
-			m_totalSize = GetNeededSize(totalSize);
+			// The arena over MAX_SIZE is empty, the size calculations never overflow under it
+			m_totalSize = (totalSize <= MAX_SIZE) ? totalSize : 0;
 			m_remainedSize = m_totalSize;
 
 			m_freeBits.Fill(ZERO_BIT);
@@ -557,6 +558,7 @@ namespace wtr
 		static constexpr uint64_t ONE_BIT = 1ull;
 
 		static constexpr uint64_t NULL_INDEX = ~ZERO_BIT;
+		static constexpr size_t MAX_SIZE = ONE_BIT << 62;
 		static constexpr size_t FL_COUNT = 64;
 		static constexpr size_t SL_COUNT = 4;
 		static constexpr size_t TOTAL_COUNT = FL_COUNT * (ONE_BIT << SL_COUNT);

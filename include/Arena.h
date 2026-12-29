@@ -98,6 +98,11 @@ namespace wtr
 				}
 
 				const size_t alignSize = (alignSizeInput > alignof(Page)) ? alignSizeInput : alignof(Page);
+				if (memorySize > SIZE_MAX - alignSize - sizeof(Page))
+				{
+					return nullptr;
+				}
+
 				const size_t paddingSize = (alignSize - (memorySize % alignSize)) % alignSize;
 				const size_t offsetSize = memorySize + paddingSize;
 				const size_t totalSize = offsetSize + sizeof(Page);
