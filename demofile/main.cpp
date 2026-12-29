@@ -928,6 +928,51 @@ TEST(HashMap, RehashUsesTheStoredHash)
 	EXPECT_EQ(sizeof(wtr::HashMap<uint64_t, uint64_t>::Slot), 24u);
 }
 
+TEST(HashMap, ReverseIterator)
+{
+	wtr::HashMap<int, int> map;
+	EXPECT_TRUE(map.rBegin() == map.rEnd());
+
+	map[1] = 10;
+	EXPECT_EQ(map.rBegin()->first, 1);
+	EXPECT_TRUE(++map.rBegin() == map.rEnd());
+
+	for (int i = 0; i < 100; i += 3)
+	{
+		map[i] = i;
+	}
+
+	std::vector<int> forward;
+	for (const auto& [key, value] : map)
+	{
+		forward.push_back(key);
+	}
+
+	const auto& constMap = map;
+	std::vector<int> reverse;
+	for (auto itr = constMap.rBegin(); itr != constMap.rEnd(); ++itr)
+	{
+		reverse.push_back(itr->first);
+	}
+	EXPECT_EQ(reverse, std::vector<int>(forward.rbegin(), forward.rend()));
+
+	std::vector<int> forwardByReverse;
+	for (auto itr = map.rEnd(); itr != map.rBegin();)
+	{
+		--itr;
+		forwardByReverse.push_back(itr->first);
+	}
+	EXPECT_EQ(forwardByReverse, forward);
+
+	std::vector<int> reverseByForward;
+	for (auto itr = map.End(); itr != map.Begin();)
+	{
+		--itr;
+		reverseByForward.push_back(itr->first);
+	}
+	EXPECT_EQ(reverseByForward, reverse);
+}
+
 TEST(Arena, BasicAllocateAndDeallocate)
 {
 	wtr::Arena arena;

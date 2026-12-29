@@ -215,11 +215,14 @@ namespace wtr
 
 				if constexpr (Reverse)
 				{
-					m_index = FindUpperIndex(m_index + 1);
+					m_index = FindUpperIndex(m_index) + 1;
 				}
 				else
 				{
-					m_index = FindLowerIndex(m_index - 1);
+					const size_t lowerIndex = FindLowerIndex(m_index);
+					assert(lowerIndex > 0 && "Invalid the hash table's iterator's prefix decrement");
+
+					m_index = lowerIndex - 1;
 				}
 
 				return *this;
@@ -306,22 +309,12 @@ namespace wtr
 				return index;
 			}
 
+			// Return the index after the closest element below the start index, or 0 if there is none
 			size_t FindLowerIndex(const size_t startIndex) const
 			{
-				const size_t endIndex = m_table->MaxSize();
 				size_t index = startIndex;
-				while (true)
+				while (index != 0 && m_table->m_slotList[index - 1].psl == -1)
 				{
-					if (index == 0)
-					{
-						break;
-					}
-
-					if (index != endIndex && m_table->m_slotList[index].psl != -1)
-					{
-						break;
-					}
-
 					index--;
 				}
 
